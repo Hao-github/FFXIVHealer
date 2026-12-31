@@ -1,5 +1,5 @@
 """One catalog for all jobs. Upper layers work with IDs and aliases only."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 import re
 
@@ -11,9 +11,6 @@ from .dps import SKILLS as DPS_SKILLS
 
 def normalize(name):
     return re.sub(r"[^a-z0-9]", "", name.lower())
-
-def slug(name):
-    return re.sub(r"[^a-z0-9]+", "_", name.lower().replace("'", "")).strip("_")
 
 @dataclass(frozen=True, slots=True)
 class JobSpec:
@@ -65,6 +62,13 @@ class Catalog:
                 if key in aliases and aliases[key]!=entry.id:
                     raise ValueError(f"Duplicate alias: {entry.job}/{name}")
                 aliases[key]=entry.id
+        for id, entry in tuple(entries.items()):
+            if entry.transforms:
+                replacements = tuple((prerequisite, entries[replacement])
+                                     for prerequisite, replacement in entry.transforms)
+                if any(s.job != entry.job or s.transforms for _, s in replacements):
+                    raise ValueError(f"Invalid replacement for {id}")
+                entries[id] = replace(entry, transforms=replacements)
         # Generic offensive GCDs are event inputs, not a full job-action catalog.
         self._gcd = {j.id: skill(j.id,"attack_gcd","Attack GCD",
                              Kind.SPELL if j.role in ("healer","caster") else Kind.WEAPONSKILL,

@@ -1,5 +1,5 @@
 import unittest
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 
 from src.engine.combat import Actor, Battle, EventKind
 from src.skills import CATALOG, JOBS
@@ -42,8 +42,15 @@ class RegistryTests(unittest.TestCase):
                 continue
             with self.subTest(skill=spec.id):
                 b=Battle(actors(spec.job),tick_phase=.5)
-                cast(b,0,spec.id,duration=6,damage=1000)
-                b.run(21)
+                prerequisites = {"divine_grace":"Temperance", "suntouched":"Neutral Sect",
+                    "seraphism_active":"Seraphism", "rising_rhythm":"Improvisation",
+                    "tempera_coat":"Tempera Coat"}
+                if spec.requires:
+                    cast(b,0,prerequisites[spec.requires],duration=6)
+                cast(b,1,spec.id,duration=6,damage=1000)
+                b.run(22)
+                self.assertTrue(any(e.kind is EventKind.ACTION_RESOLVED and e.skill.id == spec.id
+                                    for _,e in b.events))
 
 class RuleTests(unittest.TestCase):
     def test_global_ticks_shared_between_distinct_hots_and_dot(self):
@@ -73,15 +80,15 @@ class RuleTests(unittest.TestCase):
             b.schedule_damage(t,"caster",3000)
         cast(b,3,"Close Bell","caster")
         b.run(22)
-        self.assertEqual([x[:2] for x in heals(b,target="other")],[(1000,4000),(2100,4000),(3000,6000)])
+        self.assertEqual([x[:2] for x in heals(b,target="other")],[(1600,4000),(2700,4000),(3000,6000)])
 
-    def test_excogitation_immediate_and_once(self):
+    def test_excogitation_triggers_on_apply_and_once(self):
         a,t,o=actors("sch")
         t.hp=50000
         b=Battle((a,t,o),tick_phase=.5)
         cast(b,0,"Excogitation")
         b.run(46)
-        self.assertEqual(heals(b,target="target"),[(0,8000,"sch.excogitation")])
+        self.assertEqual(heals(b,target="target"),[(600,8000,"sch.excogitation")])
 
     def test_recitation_delayed_crit_and_cost(self):
         b=Battle(actors("sch"),tick_phase=.5)
@@ -89,7 +96,7 @@ class RuleTests(unittest.TestCase):
         cast(b,1,"Excogitation","target")
         b.schedule_damage(2,"target",60000)
         b.run(50)
-        self.assertEqual(heals(b,target="target"),[(2000,12800,"sch.excogitation")])
+        self.assertEqual(heals(b,target="target"),[(2600,12800,"sch.excogitation")])
         e=next(e for _,e in b.events if e.kind is EventKind.ACTION_RESOLVED and e.skill.id=="sch.excogitation")
         self.assertIsNone(e.cost)
 
@@ -173,9 +180,9 @@ class RuleTests(unittest.TestCase):
         cast(b,2,"Microcosmos")
         cast(b,3,"Synastry")
         cast(b,4,"Benefic II","other")
-        b.run(4)
+        b.run(4.6)
         self.assertEqual([x[:2] for x in heals(b,target="target")],
-                         [(2000,7000),(4000,3200)])
+                         [(2000,7000),(4600,3200)])
 
     def test_arcane_crest_and_tengentsu(self):
         b=Battle(actors("rpr"),tick_phase=.5)
@@ -239,7 +246,7 @@ class RuleTests(unittest.TestCase):
         cast(b,0,"Life Surge","caster")
         cast(b,1,"GCD","caster",damage=10000)
         b.run(2)
-        self.assertEqual(heals(b,target="caster"),[(1000,1000,"drg.life_surge")])
+        self.assertEqual(heals(b,target="caster"),[(1600,1000,"drg.life_surge")])
         b=Battle(actors("drg"),tick_phase=.5)
         cast(b,0,"Life Surge","caster")
         cast(b,1,"GCD","caster")
@@ -254,6 +261,8 @@ class RuleTests(unittest.TestCase):
             cast(b,0,"Liturgy of the Bell","caster")
             b.schedule_raid_damage(1,1,None,10000)
             b.run(2)
+            self.assertEqual([x.hp for x in (a,t,o)],[90000]*3)
+            b.run(2.6)
             self.assertEqual([x.hp for x in (a,t,o)],[94000]*3)
 
     def test_threshold_uses_hp_at_impact_not_after_another_heal(self):
@@ -264,6 +273,8 @@ class RuleTests(unittest.TestCase):
         b.schedule_action(0,"other",CATALOG.resolve("sch","Excogitation"),"target")
         b.schedule_damage(1,None,51000)
         b.run(1)
+        self.assertEqual(t.hp,49000)
+        b.run(1.6)
         self.assertEqual(t.hp,61000)
         self.assertTrue(any(e.skill and e.skill.id=="sch.excogitation" and
                             e.kind is EventKind.HEAL_RESOLVED for _,e in b.events))
@@ -275,7 +286,7 @@ class RuleTests(unittest.TestCase):
         cast(b,2,"GCD","caster",hits=3)
         cast(b,3,"Diagnosis")
         b.run(3)
-        self.assertEqual([x[0] for x in heals(b,target="target")],[2000,3000])
+        self.assertEqual([x[0] for x in heals(b,target="target")],[2600,3000])
         b=Battle(actors("war"),tick_phase=.5)
         cast(b,0,"Bloodwhetting","caster")
         cast(b,1,"GCD","caster",hits=0)
@@ -351,6 +362,95 @@ class RuleTests(unittest.TestCase):
         b.run(2)
         self.assertEqual([x[2] for x in heals(b,target="target")],
                          ["sge.eukrasian_diagnosis","sge.diagnosis"])
+
+    def test_bell_delay_and_fully_absorbed_hit(self):
+        b=Battle(actors(),tick_phase=.5)
+        cast(b,0,"Liturgy of the Bell","caster")
+        cast(b,.1,"Divine Benison","caster")
+        b.schedule_damage(1,"caster",4000)
+        b.schedule_damage(2,"caster",3000)
+        b.run(2)
+        self.assertFalse(heals(b,target="other"))
+        b.run(2.6)
+        self.assertEqual(heals(b,target="other"),[(2600,4000,"whm.liturgy_of_the_bell")])
+        self.assertEqual(b.actors["caster"].statuses["bell","caster"].stacks,4)
+
+    def test_skill_specific_delay_survives_release(self):
+        b=Battle(actors(),tick_phase=.5)
+        spec = replace(CATALOG.resolve("whm","Liturgy of the Bell"),heal_delay_ms=1100)
+        b.schedule_action(0,"caster",spec,"caster")
+        b.schedule_damage(1,"caster",1000)
+        cast(b,1.5,"Close Bell","caster")
+        b.run(2)
+        self.assertEqual(heals(b,target="other"),[(1500,8000,"whm.liturgy_of_the_bell")])
+        b.run(2.1)
+        self.assertEqual(heals(b,target="other")[-1],(2100,4000,"whm.liturgy_of_the_bell"))
+
+    def test_dot_bell_proc_waits_for_all_same_tick_damage(self):
+        for reverse in (False,True):
+            b=Battle(actors(),tick_phase=.5)
+            cast(b,0,"Liturgy of the Bell","caster")
+            for target in (("other","target","caster") if reverse else ("caster","target","other")):
+                b.schedule_dot(0,target,10000,3,"bleed")
+            b.run(.5)
+            self.assertEqual([a.hp for a in b.actors.values()],[90000]*3)
+            b.run(1.1)
+            self.assertEqual([a.hp for a in b.actors.values()],[94000]*3)
+
+    def test_next_hit_proc_bound_to_reserved_packet(self):
+        b=Battle(actors("sam"),tick_phase=.9)
+        cast(b,0,"Tengentsu","caster")
+        b.schedule_raid_damage(1,2.5,"caster",1000)
+        b.schedule_raid_damage(1.1,.9,"caster",1000)
+        b.run(3)
+        self.assertFalse(heals(b,target="caster"))
+        self.assertFalse(any(s.spec.id=="tengentsus_foresight" for s in b.actors["caster"].statuses.values()))
+        b.run(4)
+        self.assertEqual([e.amount for _,e in b.events if e.kind is EventKind.DAMAGE_RECEIVED],
+                         [1000,900])
+        self.assertEqual(heals(b,target="caster"),[(3900,2000,"sam.tengentsu")])
+
+    def test_haima_refreshed_shield_outlives_stack_window(self):
+        b=Battle(actors("sge"),tick_phase=.5)
+        cast(b,0,"Haima")
+        b.schedule_damage(14,"target",3000)
+        b.run(16)
+        target=b.actors["target"]
+        self.assertEqual(heals(b,target="target"),[(15000,6000,"sge.haima")])
+        self.assertEqual(target.statuses["haima","caster"].barrier,3000)
+        self.assertNotIn(("haima_stacks","caster"),target.statuses)
+        b.schedule_damage(20,"target",3000)
+        b.run(20)
+        self.assertEqual(target.hp,target.max_hp)
+        self.assertNotIn(("haima","caster"),target.statuses)
+
+    def test_eukrasia_ignores_phlegma_and_toxikon(self):
+        b=Battle(actors("sge"),tick_phase=.5)
+        cast(b,0,"Eukrasia","caster")
+        cast(b,1,"Phlegma III","caster")
+        cast(b,2,"Toxikon II","caster")
+        cast(b,3,"Diagnosis")
+        b.run(3)
+        self.assertEqual(heals(b,target="target"),[(3000,3000,"sge.eukrasian_diagnosis")])
+        self.assertNotIn(("eukrasia","caster"),b.actors["caster"].statuses)
+
+    def test_physis_and_philosophia_accepted_approximations(self):
+        b=Battle(actors("sge"),tick_phase=.5)
+        cast(b,0,"Physis II")
+        b.run(13)
+        self.assertEqual([v for _,v,_ in heals(b,target="target")],[1430]*5)
+        b=Battle(actors("sge"),tick_phase=.5)
+        cast(b,0,"Philosophia","caster")
+        cast(b,1,"GCD","caster",hits=0)
+        b.run(1.6)
+        self.assertEqual(heals(b,target="other"),[(1600,1500,"sge.philosophia")])
+
+    def test_default_run_includes_dot_duration(self):
+        b=Battle(actors(),tick_phase=.5)
+        b.schedule_dot(0,"target",1000,9)
+        b.run()
+        self.assertEqual([t for t,e in b.events if e.kind is EventKind.DAMAGE_RECEIVED],
+                         [500,3500,6500])
 
     def test_improvisation_early_interrupt_does_not_grant_barrier(self):
         b=Battle(actors("dnc"),tick_phase=.5)

@@ -1,9 +1,5 @@
 """Tank healing and defensive declarations. Combo success comes from the timeline."""
-from dataclasses import replace
 from .dsl import *
-
-def ability(job,key,name,*effects,**kwargs):
-    return skill(job,key,name,ABILITY,*effects,**kwargs)
 
 def on_combo(*effects):
     def handler(ctx):

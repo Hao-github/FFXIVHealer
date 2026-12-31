@@ -9,26 +9,22 @@ def spell(job, key, name, *effects, single=False, cost="gcd", tags=(), aliases=(
     return skill(job, key, name, SPELL, *effects, cost=cost, aliases=aliases,
                  tags=("healing_spell", *(("single_heal_spell",) if single else ()), *tags), **kwargs)
 
-def ability(job, key, name, *effects, **kwargs):
-    return skill(job, key, name, ABILITY, *effects, **kwargs)
-
 def shield_after(id, ratio, target=SELECTED, *, group=None, critical_only=False):
     return barrier(id, previous_heal_fraction(ratio, critical_only), 30, target,
                    barrier_group=group)
 
 # White mage
-@define_skill("whm", "liturgy_of_the_bell", "Liturgy of the Bell", ABILITY)
-def bell():
-    return apply(status("bell", 20, stacks=5, rules=(
-        on(received(), heal(400, PARTY), cooldown=1, consume=1),
-        on((expire(), release()), heal(per_stack(200), PARTY)),
-    )), SELF)
+BELL = status("bell", 20, stacks=5, rules=(
+    on(received(hp_loss=True), heal(400, PARTY), cooldown=1, consume=1),
+    on((expire(), release()), heal(per_stack(200), PARTY)),
+))
 
+@define_skill("whm", "liturgy_of_the_bell", "Liturgy of the Bell", ABILITY)
 def bell_cast(ctx):
     if ctx.find("bell", ctx.source):
         ctx.execute(settle("bell"))
     else:
-        ctx.execute(*bell.effects)
+        ctx.apply(BELL, ctx.source)
 
 CONFESSION = status("confession", 10, modifiers=(mitigation(.9),),
     rules=(on(healed(filter=action_filter(ids=(
@@ -55,7 +51,7 @@ WHM = (
     ability("whm", "temperance", "Temperance",
             buff("temperance",20,outgoing(1.2,action=action_filter(kind=SPELL))),
             mit("temperance_mit",20,.9,PARTY), apply(status("divine_grace",30),SELF)),
-    ability("whm", "liturgy_of_the_bell", "Liturgy of the Bell", bell_cast),
+    bell_cast,
     ability("whm", "close_bell", "Close Bell", settle("bell"), aliases=("closeTheBell", "BellEnd")),
     ability("whm", "divine_benison", "Divine Benison", barrier("divine_benison",500,15)),
     ability("whm", "aquaveil", "Aquaveil", mit("aquaveil",8,.85,SELECTED)),
@@ -271,14 +267,9 @@ KARDIA = status("kardia",None,rules=(
     on(action(filter=action_filter(kind=SPELL,tags=("attack","gcd")),landed=True),
        heal(170,Linked("kardia"),magic=False,tag="kardia_heal")),))
 
-KARDIA_ATTACKS = (
-    ("dosis","Dosis"),("dosis_ii","Dosis II"),("dosis_iii","Dosis III"),
-    ("phlegma","Phlegma"),("phlegma_ii","Phlegma II"),("phlegma_iii","Phlegma III"),
-    ("dyskrasia","Dyskrasia"),("dyskrasia_ii","Dyskrasia II"),
-    ("eukrasian_dosis","Eukrasian Dosis"),("eukrasian_dosis_ii","Eukrasian Dosis II"),
-    ("eukrasian_dosis_iii","Eukrasian Dosis III"),("eukrasian_dyskrasia","Eukrasian Dyskrasia"),
-    ("toxikon","Toxikon"),("toxikon_ii","Toxikon II"),
-)
+EUKRASIA_ATTACKS = ("Dosis", "Dosis II", "Dosis III", "Dyskrasia", "Dyskrasia II",
+    "Eukrasian Dosis", "Eukrasian Dosis II", "Eukrasian Dosis III", "Eukrasian Dyskrasia")
+OTHER_SAGE_ATTACKS = ("Phlegma", "Phlegma II", "Phlegma III", "Toxikon", "Toxikon II")
 
 def eukrasian_diagnosis(ctx):
     ctx.execute(heal(300),shield_after("eukrasian_diagnosis",1.8,group="gcd_healing_barrier"),
@@ -321,8 +312,11 @@ SGE = (
     ability("sge","philosophia","Philosophia",apply(status("philosophia",20,
         modifiers=(outgoing(1.2,action=action_filter(kind=SPELL)),),
         rules=(on(action(filter=action_filter(kind=SPELL)),heal(150,PARTY,magic=False)),)),SELF)),
-) + (skill("sge","attack_gcd","Attack GCD",SPELL,remove("eukrasia",SELF),
-           tags=("attack",),aliases=("GCD",*(name for _,name in KARDIA_ATTACKS))),)
+    skill("sge","attack_gcd","Attack GCD",SPELL,remove("eukrasia",SELF),
+          tags=("attack",),aliases=("GCD",*EUKRASIA_ATTACKS)),
+    skill("sge","other_attack_gcd","Other Attack GCD",SPELL,
+          tags=("attack",),aliases=OTHER_SAGE_ATTACKS),
+)
 
 SKILLS = WHM + SCH + AST + SGE + tuple(
     skill(job,"esuna","Esuna",SPELL,lambda ctx: ctx.battle.cleanse(ctx.selected))

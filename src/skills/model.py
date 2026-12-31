@@ -64,7 +64,7 @@ class ActionFilter:
         kind = Kind.SPELL if magic is True else Kind.ABILITY if magic is False else skill.category
         return ((self.kind is None or self.kind is kind)
                 and (not self.ids or skill.id in self.ids)
-                and self.tags <= (skill.tags | ({tag} if tag else set())))
+                and (not self.tags or self.tags <= (skill.tags | {tag} if tag else skill.tags)))
 
 @dataclass(frozen=True, slots=True)
 class Trigger:
@@ -114,7 +114,6 @@ class StatusSpec:
     hp_floor: int = 0
     exclusive_group: str | None = None
     source_independent: bool = False
-    keep_empty: bool = False
     interval_ms: int | None = None
 
 @dataclass(frozen=True, slots=True)
@@ -130,4 +129,5 @@ class SkillSpec:
     pet: bool = False
     requires: str | None = None
     forbids: tuple[str, ...] = ()
-    transforms: tuple[tuple[str,str], ...] = ()
+    transforms: tuple[tuple[str, str | SkillSpec], ...] = ()
+    heal_delay_ms: int = 600

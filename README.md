@@ -27,7 +27,8 @@ No complete damage-action metadata table is maintained. Resolve named healing
 actions with `CATALOG.resolve(job, name)`. For an offensive GCD, use
 `CATALOG.resolve(job, "GCD")` (or the timeline name "GCD"). The job's attack
 category is derived by the catalog; Sage's named relevant attacks are aliases
-of its GCD input. Set `hits=0`, a nonnegative hit count, or a list of actual
+of two GCD inputs: Dosis/Dyskrasia (consume Eukrasia) and Phlegma/Toxikon
+(preserve it). The generic Sage GCD follows Dosis behavior. Set `hits=0`, a nonnegative hit count, or a list of actual
 outgoing damage amounts. One landed hit is the default; named healing spells
 are not treated as offensive GCDs. Each successful weapon hit triggers
 Bloodwhetting; Kardia triggers once per successful offensive spell GCD, not
@@ -39,10 +40,21 @@ Every battle samples one 3-second phase shared by ordinary HoT and DoT.
 DoTs are keyed by target and name; reapplication refreshes instead of stacking.
 Only a DoT explicitly marked dispellable can be cleansed with Esuna.
 Mitigation is snapshotted at raid preparation (next-hit mitigation reserved
-once); shields resolve at impact. One raid attack applies damage to all its
+once and bound to that damage packet); shields resolve at impact. One raid attack applies damage to all its
 targets before reactive healing listeners run. HP-change events carry the
 actual before/after HP and maximum HP at impact. Separate attacks tied at the
-same timestamp still resolve in timeline order.
+same timestamp still resolve in timeline order. Group DoTs keep per-target
+tick ordering rather than introducing a second batch/synchronization model.
+
+Triggered direct healing has a per-skill `heal_delay` (seconds, default 0.6).
+For example, Bell damage at 10.0 s consumes its stack immediately and queues
+healing for 10.6 s; the actual effective healing depends on HP at 10.6 s.
+Raw healing is snapshotted when the reaction triggers, and an already queued
+heal survives removal of its buff. This applies to damage/HP, hit/action,
+heal and shield-break reactions, not to explicit resolved timeline actions,
+expiry/release settlements or ordinary HoT/DoT ticks. Status application,
+stack consumption and mitigation remain immediate. To see a pending heal
+past the timeline end, use an explicit `run(until=...)`.
 
 Status expiry precedes ordinary actions at the same time; ordinary global ticks
 follow actions. Explicit channel ticks at their endpoint precede expiry.
@@ -50,7 +62,8 @@ This is a deterministic simulator convention, not a verified server tie-break.
 Max HP is recomputed from base HP and active status multipliers.
 Healing magic modifiers use the effect's magic override where specified.
 HoT snapshots use the status snapshot policy; rare delayed calculations stay
-in skill-local functions.
+in skill-local functions. Haima/Panhaima use a 15-second stack window and
+independent 15-second shield lifetimes after each refill.
 
 ## Scope and known approximations
 
@@ -76,7 +89,12 @@ in skill-local functions.
   strongest remaining value in an exclusive group; absorption follows
   application order with a stable tie-break. Fully absorbed nonzero hits
   count as landed; invulnerable zero damage does not. These are explicit
-  approximations requiring combat-log validation.
+  approximations requiring combat-log validation. Liturgy of the Bell
+  specifically requires actual HP loss. Physis II snapshots its own 10%
+  incoming bonus (143 base potency per tick). Philosophia is intentionally a
+  party heal of 150 potency on a completed spell, without an enemy-hit gate.
+  A reserved next-hit proc requires the original status to remain active
+  when its attack lands.
 - Warden's Paean's ward, per-enemy debuff scope, damage transfer, automatic
   fairy summons and full cleansing of arbitrary boss statuses are not modeled.
   Defense factors and pet coefficients are simplified legacy inputs.
@@ -95,5 +113,6 @@ python -m compileall -q src main.py
 Tests cover shared ticks, registry and aliases, per-skill smoke, damage batches
 and threshold snapshots, GCD hit counts, one-hit mitigation, DoT refresh and
 cleanse, max HP overlap, state-gated followups, action transformations,
-channel interruption, shield consumption and the legacy DataFrame entry point.
+channel interruption, shield consumption and independent refill lifetime,
+reaction delays/override, absorbed Bell hits, and the legacy DataFrame entry point.
 Actual game verification remains distinct from simulation regression tests.

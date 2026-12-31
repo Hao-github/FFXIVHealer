@@ -1,9 +1,6 @@
 """Self/party healing, triggered healing and defensive skills for DPS jobs."""
 from .dsl import *
 
-def ability(job,key,name,*effects,**kwargs):
-    return skill(job,key,name,ABILITY,*effects,**kwargs)
-
 def lifesteal(ctx):
     # The guide does not expose coefficients. Do not invent a damage formula.
     if ctx.event and ctx.event.amount is not None:
@@ -76,9 +73,9 @@ SKILLS = SHARED + (
         on(action(filter=action_filter(kind=WEAPONSKILL),hit=True),lifesteal,remove(),once=True),)),SELF)),
     ability("nin","shade_shift","Shade Shift",barrier("shade_shift",max_hp_fraction(.2),20,SELF)),
     ability("sam","third_eye","Third Eye",apply(status("third_eye",4,
-        modifiers=(mitigation(.9,next_hit=True),),rules=(on(received(attack_only=True),remove(),once=True),)),SELF)),
+        modifiers=(mitigation(.9,next_hit=True),),rules=(on(received(reserved=True),remove(),once=True),)),SELF)),
     ability("sam","tengentsu","Tengentsu",apply(status("tengentsu",4,
-        modifiers=(mitigation(.9,next_hit=True),),rules=(on(received(attack_only=True),hot("tengentsus_foresight",200,9,SELF,
+        modifiers=(mitigation(.9,next_hit=True),),rules=(on(received(reserved=True),hot("tengentsus_foresight",200,9,SELF,
                modifiers=(mitigation(.9),)),remove(),once=True),)),SELF)),
     ability("rpr","arcane_crest","Arcane Crest",barrier("arcane_crest",max_hp_fraction(.1),5,SELF,
         rules=(on(broken(),hot("crest_of_time_returned",50,15,PARTY),once=True),))),

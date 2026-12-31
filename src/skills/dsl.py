@@ -9,10 +9,10 @@ SPELL, ABILITY, WEAPONSKILL = Kind.SPELL, Kind.ABILITY, Kind.WEAPONSKILL
 def ms(seconds):
     return round(seconds * 1000)
 
-def heal(value, target=SELECTED, *, magic=None, tag=None, coefficient=1):
+def heal(value, target=SELECTED, *, magic=None, tag=None):
     def effect(ctx):
         for actor in ctx.targets(target):
-            ctx.heal(value, actor, magic=magic, tag=tag, coefficient=coefficient)
+            ctx.heal(value, actor, magic=magic, tag=tag)
     return effect
 
 def status(id, duration, *, stacks=0, rules=(), modifiers=(), barrier=None, **kwargs):
@@ -44,10 +44,10 @@ def expire():
 def release():
     return local(EventKind.RELEASE)
 
-def received(*, damage_type=None, hp_loss=False, attack_only=False):
+def received(*, damage_type=None, hp_loss=False, reserved=False):
     return Trigger(EventKind.DAMAGE_RECEIVED, lambda s,e: e.target is s.holder
                    and e.hit and (not hp_loss or e.effective > 0)
-                   and (not attack_only or not e.periodic)
+                   and (not reserved or e.attack_id is not None and s.reserved == e.attack_id)
                    and (damage_type is None or damage_type == e.damage_type))
 
 def broken():
@@ -94,9 +94,6 @@ def bind_link(key, target=SELECTED):
             ctx.source.links[key] = actor.id
     return effect
 
-def refill_barrier(ctx):
-    ctx.status.barrier = ctx.status.original_barrier
-
 def outgoing(multiplier=1, *, action=None, consume=0):
     return HealingModifier(Direction.OUTGOING, multiplier, action, consume)
 
@@ -113,9 +110,9 @@ def mit(id, duration, multiplier, target=SELF, *, damage_type=None, **kwargs):
     return buff(id, duration, mitigation(multiplier, damage_type), target=target, **kwargs)
 
 def hot(id, potency, duration, target=SELECTED, *, snapshot=Snapshot.BOTH,
-        magic=None, modifiers=(), coefficient=1, **kwargs):
+        magic=None, modifiers=(), **kwargs):
     return apply(status(id, duration, rules=(on(tick(), heal(potency, HOLDER,
-                         magic=magic, coefficient=coefficient)),),
+                         magic=magic)),),
                         modifiers=modifiers, snapshot=snapshot, snapshot_magic=magic,
                         **kwargs), target)
 
@@ -134,10 +131,19 @@ def barrier(id, value, duration, target=SELECTED, *, rules=(), **kwargs):
     return apply(status(id, duration, barrier=value, rules=rules, **kwargs), target)
 
 def stacked_barrier(id, potency, final_potency, duration, target=SELECTED):
-    return barrier(id, potency, duration, target, stacks=5, keep_empty=True,
-                   rules=(on(broken(), refill_barrier, consume=1),
-                          on(expire(), heal(per_stack(final_potency), HOLDER))),
-                   snapshot=Snapshot.BOTH)
+    # The stack window and each individual shield have independent lifetimes.
+    counter = status(f"{id}_stacks", duration, stacks=5, snapshot=Snapshot.BOTH,
+                     rules=(on(expire(), heal(per_stack(final_potency), HOLDER)),))
+    def refill(ctx):
+        if (stacks := ctx.find(counter.id)) and stacks.stacks:
+            stacks.stacks -= 1
+            ctx.apply(shield, barrier_override=ctx.status.original_barrier)
+    shield = status(id, duration, barrier=potency, rules=(on(broken(), refill),))
+    def effect(ctx):
+        for actor in ctx.targets(target):
+            ctx.apply(counter, actor)
+            ctx.apply(shield, actor)
+    return effect
 
 # Formulas run only when needed; no special amount types in the engine.
 def full_hp():
@@ -163,15 +169,18 @@ def previous_heal_fraction(fraction, critical_only=False):
     return value
 
 def skill(job, key, name, category, *effects, aliases=(), tags=(), cost=None,
-          pet=False, requires=None, forbids=(), transforms=()):
+          pet=False, requires=None, forbids=(), transforms=(), heal_delay=.6):
+    if heal_delay < 0:
+        raise ValueError("Healing delay cannot be negative")
     if "attack" in tags and category is not ABILITY:
         tags = (*tags,"gcd")
     return SkillSpec(f"{job}.{key}", job, name, category, effects, frozenset(tags),
-                     tuple(aliases), cost, pet, requires, tuple(forbids), tuple(transforms))
+                     tuple(aliases), cost, pet, requires, tuple(forbids), tuple(transforms), ms(heal_delay))
+
+def ability(job, key, name, *effects, **kwargs):
+    return skill(job, key, name, ABILITY, *effects, **kwargs)
 
 def define_skill(job, key, name, category, **kwargs):
-    def decorate(factory):
-        result = factory()
-        return skill(job, key, name, category, *(result if isinstance(result, tuple)
-                     else (result,)), **kwargs)
+    def decorate(handler):
+        return skill(job, key, name, category, handler, **kwargs)
     return decorate
