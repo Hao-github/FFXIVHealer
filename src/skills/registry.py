@@ -86,15 +86,15 @@ class Catalog:
 
     def resolve(self,job,name):
         job=self.job(job).id
-        if name in self.by_id:
-            entry=self.by_id[name]
+        if entry := self.by_id.get(name):
             if entry.job != job:
                 raise ValueError(f"{name} does not belong to {job}")
             return entry
-        if normalize(name) in ("gcd","attackgcd",normalize(f"{job}.attack_gcd")):
+        key = normalize(name)
+        if key in ("gcd","attackgcd",normalize(f"{job}.attack_gcd")):
             return self.by_id.get(f"{job}.attack_gcd",self._gcd[job])
         try:
-            return self.by_id[self._aliases[job,normalize(name)]]
+            return self.by_id[self._aliases[job,key]]
         except KeyError:
             raise ValueError(f"Unknown skill {name!r} for {job}") from None
 

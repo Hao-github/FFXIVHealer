@@ -13,7 +13,7 @@ def clemency(ctx):
         ctx.fixed(raw*.5,ctx.source)
 
 def intervention(ctx):
-    bonus = ctx.find("rampart",ctx.source) or ctx.find("guardian",ctx.source) or ctx.find("sentinel",ctx.source)
+    bonus = any(ctx.find(id,ctx.source) for id in ("rampart","guardian","sentinel"))
     ctx.execute(mit("intervention",8,.8 if bonus else .9,SELECTED),
                 mit("knights_resolve",4,.9,SELECTED),
                 hot("knights_benediction",250,12,SELECTED))
@@ -82,7 +82,7 @@ def walking_recovered(ctx):
         return
     ctx.status.stored += ctx.event.amount or 0
     if ctx.status.stored >= ctx.holder.max_hp:
-        remaining = max(0,(ctx.status.expires_at-ctx.battle.now)/1000)
+        remaining = max(0,(ctx.status.expires_at-ctx.now)/1000)
         ctx.execute(apply(status("undead_rebirth",remaining,hp_floor=1),SELF),remove())
 
 def abyssal_drain(ctx):
@@ -100,15 +100,13 @@ WALKING_DEAD = status("walking_dead",10,hp_floor=1,rules=(
     on(expire(),walking_expired),
 ))
 
-def living_dead_trigger(ctx):
-    ctx.execute(apply(WALKING_DEAD,SELF),remove())
-
 DRK = (
     skill("drk","souleater","Souleater",WEAPONSKILL,on_combo(heal(300,SELF,magic=False)),tags=("attack",)),
     ability("drk","abyssal_drain","Abyssal Drain",abyssal_drain,tags=("attack",)),
     ability("drk","carve_and_spit","Carve and Spit",abyssal_drain,tags=("attack",)),
     ability("drk","living_dead","Living Dead",apply(status("living_dead",10,rules=(
-        on(Trigger(EventKind.LETHAL,lambda s,e: e.target is s.holder),living_dead_trigger,once=True),)),SELF)),
+        on(Trigger(EventKind.LETHAL,lambda s,e: e.target is s.holder),
+           apply(WALKING_DEAD,SELF),remove(),once=True),)),SELF)),
     ability("drk","shadow_wall","Shadow Wall",mit("shadow_wall",15,.7),aliases=("Vengeance",)),
     ability("drk","shadowed_vigil","Shadowed Vigil",mit("shadowed_vigil",15,.6),
         delayed("vigilant",1200,20,SELF,threshold=.5,inclusive=False)),
@@ -123,9 +121,9 @@ DRK = (
 )
 
 def copy_brutal(ctx):
-    if ctx.selected is not ctx.source and (inst := ctx.find("brutal_shell",ctx.source)):
-        if inst.barrier:
-            ctx.battle.copy_barrier(ctx,inst,ctx.selected,30)
+    if (ctx.selected is not ctx.source
+            and (inst := ctx.find("brutal_shell",ctx.source)) and inst.barrier):
+        ctx.battle.copy_barrier(ctx,inst,ctx.selected,30)
 
 def superbolide(ctx):
     # Tooltip: reduces current HP by 50% of maximum HP.

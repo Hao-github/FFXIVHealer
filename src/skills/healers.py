@@ -21,8 +21,8 @@ BELL = status("bell", 20, stacks=5, rules=(
 
 @define_skill("whm", "liturgy_of_the_bell", "Liturgy of the Bell", ABILITY)
 def bell_cast(ctx):
-    if ctx.find("bell", ctx.source):
-        ctx.execute(settle("bell"))
+    if inst := ctx.find("bell",ctx.source):
+        ctx.release(inst)
     else:
         ctx.apply(BELL, ctx.source)
 
@@ -68,20 +68,15 @@ ET_ACTIONS = action_filter(ids=("sch.adloquium","sch.succor","sch.concitation",
                                 "sch.manifestation","sch.accession"))
 
 def spread_galvanize(ctx):
-    found = ctx.find("galvanize", ctx.selected)
-    if not found or not found.barrier:
-        return
-    # Copy the existing remaining numeric barrier, keeping the original target intact.
-    for actor in ctx.targets(PARTY):
-        if actor is not ctx.selected:
-            remaining = (found.expires_at - ctx.battle.now) / 1000
-            # Direct clone avoids recalculating the source/recipient's healing buffs.
-            ctx.battle.copy_barrier(ctx, found, actor, remaining)
+    if (found := ctx.find("galvanize",ctx.selected)) and found.barrier:
+        remaining = (found.expires_at-ctx.now)/1000
+        for actor in ctx.targets(PARTY):
+            if actor is not ctx.selected:
+                ctx.battle.copy_barrier(ctx,found,actor,remaining)
 
 def fey_union(ctx):
     # The supplied channel length is intentional; the fairy gauge/AI is outside this pass.
-    existing = next((s for a in ctx.battle.actors.values() for s in a.statuses.values()
-                     if s.source is ctx.source and s.spec.id == "fey_union"), None)
+    existing = next(iter(ctx.statuses("fey_union",PARTY)),None)
     if existing:
         ctx.discard(existing)
         return
@@ -91,10 +86,7 @@ def fey_union(ctx):
         return
     ctx.execute(channel_hot("fey_union", 300, duration, SELECTED))
 
-def cancel_union(ctx):
-    for actor in ctx.battle.actors.values():
-        if inst := ctx.find("fey_union", actor):
-            ctx.discard(inst)
+cancel_union = remove("fey_union",PARTY)
 
 def energy_drain(ctx):
     damage = ctx.params.get("damage")
@@ -167,11 +159,8 @@ def neutral_shield(ctx, ratio, target):
     if ctx.find("neutral_sect",ctx.source):
         ctx.execute(shield_after("neutral_sect_shield",ratio,target))
 
-def neutral_single(ctx):
-    neutral_shield(ctx,2.5,SELECTED)
-
-def neutral_group(ctx):
-    neutral_shield(ctx,1.25,PARTY)
+neutral_single = partial(neutral_shield,ratio=2.5,target=SELECTED)
+neutral_group = partial(neutral_shield,ratio=1.25,target=PARTY)
 
 GIANT_STAR = status("giant_dominance",10,rules=(
     on((expire(),release()),heal(720,PARTY)),))
@@ -200,15 +189,10 @@ def collective(ctx):
         )),SELF))
 
 def horoscope(ctx):
-    active = any(ctx.find(id,actor) for id in ("horoscope","horoscope_helios")
-                 for actor in ctx.targets(PARTY))
-    if active:
+    if any(ctx.statuses(id,PARTY) for id in ("horoscope","horoscope_helios")):
         ctx.execute(settle("horoscope",PARTY),settle("horoscope_helios",PARTY))
     else:
         ctx.execute(apply(HOROSCOPE,PARTY))
-
-def stellar_detonation(ctx):
-    ctx.execute(settle("earthly_dominance"),settle("giant_dominance"))
 
 AST = (
     spell("ast","benefic","Benefic",heal(500),single=True),
@@ -229,7 +213,8 @@ AST = (
     ability("ast","celestial_opposition","Celestial Opposition",heal(200,PARTY),
             hot("celestial_opposition",100,15,PARTY)),
     ability("ast","earthly_star","Earthly Star",apply(EARTHLY_STAR,SELF)),
-    ability("ast","stellar_detonation","Stellar Detonation",stellar_detonation),
+    ability("ast","stellar_detonation","Stellar Detonation",
+        settle("earthly_dominance"),settle("giant_dominance")),
     ability("ast","celestial_intersection","Celestial Intersection",heal(200),
         shield_after("celestial_intersection",2)),
     ability("ast","horoscope","Horoscope",horoscope),
@@ -257,11 +242,10 @@ AST = (
 def pepsis(ctx):
     for actor in ctx.targets(PARTY):
         for id,potency in (("eukrasian_diagnosis",450),("eukrasian_prognosis",350)):
-            if inst := ctx.find(id,actor):
-                if inst.barrier:
-                    ctx.discard(inst)
-                    ctx.heal(potency,actor)
-                    break
+            if (inst := ctx.find(id,actor)) and inst.barrier:
+                ctx.discard(inst)
+                ctx.heal(potency,actor)
+                break
 
 KARDIA = status("kardia",None,rules=(
     on(action(filter=action_filter(kind=SPELL,tags=("attack","gcd")),landed=True),
@@ -271,17 +255,15 @@ EUKRASIA_ATTACKS = ("Dosis", "Dosis II", "Dosis III", "Dyskrasia", "Dyskrasia II
     "Eukrasian Dosis", "Eukrasian Dosis II", "Eukrasian Dosis III", "Eukrasian Dyskrasia")
 OTHER_SAGE_ATTACKS = ("Phlegma", "Phlegma II", "Phlegma III", "Toxikon", "Toxikon II")
 
-def eukrasian_diagnosis(ctx):
-    ctx.execute(heal(300),shield_after("eukrasian_diagnosis",1.8,group="gcd_healing_barrier"),
-                shield_after("differential_diagnosis",1.8,critical_only=True),remove("eukrasia",SELF))
-
 SGE = (
     skill("sge","eukrasia","Eukrasia",SPELL,apply(status("eukrasia",None),SELF)),
     spell("sge","diagnosis","Diagnosis",heal(450),single=True,aliases=("Dignosis",),
         transforms=(("eukrasia","sge.eukrasian_diagnosis"),)),
     spell("sge","prognosis","Prognosis",heal(300,PARTY),
         transforms=(("eukrasia","sge.eukrasian_prognosis_ii"),)),
-    spell("sge","eukrasian_diagnosis","Eukrasian Diagnosis",eukrasian_diagnosis,single=True,
+    spell("sge","eukrasian_diagnosis","Eukrasian Diagnosis",heal(300),
+        shield_after("eukrasian_diagnosis",1.8,group="gcd_healing_barrier"),
+        shield_after("differential_diagnosis",1.8,critical_only=True),remove("eukrasia",SELF),single=True,
         aliases=("EkurasianDignosis",)),
     spell("sge","eukrasian_prognosis","Eukrasian Prognosis",heal(100,PARTY),
         shield_after("eukrasian_prognosis",3.2,PARTY,group="gcd_healing_barrier"),remove("eukrasia",SELF),

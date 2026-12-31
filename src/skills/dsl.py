@@ -1,4 +1,5 @@
 """Python builders compile effects once. No effect interpreter or name reflection."""
+from functools import partial
 from .model import *
 
 SELF, SELECTED, HOLDER, PARTY, EVENT_TARGET = (
@@ -32,26 +33,17 @@ def on(trigger, *effects, cooldown=0, consume=0, once=False):
 def local(kind):
     return Trigger(kind, lambda inst, event: event.status_uid == inst.uid)
 
-def tick():
-    return local(EventKind.TICK)
-
-def channel_tick():
-    return local(EventKind.CHANNEL_TICK)
-
-def expire():
-    return local(EventKind.EXPIRE)
-
-def release():
-    return local(EventKind.RELEASE)
+tick = partial(local, EventKind.TICK)
+channel_tick = partial(local, EventKind.CHANNEL_TICK)
+expire = partial(local, EventKind.EXPIRE)
+release = partial(local, EventKind.RELEASE)
+broken = partial(local, EventKind.SHIELD_BROKEN)
 
 def received(*, damage_type=None, hp_loss=False, reserved=False):
     return Trigger(EventKind.DAMAGE_RECEIVED, lambda s,e: e.target is s.holder
                    and e.hit and (not hp_loss or e.effective > 0)
                    and (not reserved or e.attack_id is not None and s.reserved == e.attack_id)
                    and (damage_type is None or damage_type == e.damage_type))
-
-def broken():
-    return local(EventKind.SHIELD_BROKEN)
 
 def action_filter(*, kind=None, ids=(), tags=()):
     return ActionFilter(kind, frozenset(ids), frozenset(tags))
@@ -94,14 +86,9 @@ def bind_link(key, target=SELECTED):
             ctx.source.links[key] = actor.id
     return effect
 
-def outgoing(multiplier=1, *, action=None, consume=0):
-    return HealingModifier(Direction.OUTGOING, multiplier, action, consume)
-
-def incoming(multiplier=1, *, action=None, consume=0):
-    return HealingModifier(Direction.INCOMING, multiplier, action, consume)
-
-def mitigation(multiplier, damage_type=None, *, next_hit=False):
-    return Mitigation(multiplier, damage_type, next_hit)
+outgoing = partial(HealingModifier, Direction.OUTGOING)
+incoming = partial(HealingModifier, Direction.INCOMING)
+mitigation = Mitigation
 
 def buff(id, duration, *modifiers, target=SELF, stacks=0, **kwargs):
     return apply(status(id, duration, modifiers=modifiers, stacks=stacks, **kwargs), target)
@@ -181,6 +168,4 @@ def ability(job, key, name, *effects, **kwargs):
     return skill(job, key, name, ABILITY, *effects, **kwargs)
 
 def define_skill(job, key, name, category, **kwargs):
-    def decorate(handler):
-        return skill(job, key, name, category, handler, **kwargs)
-    return decorate
+    return partial(skill, job, key, name, category, **kwargs)

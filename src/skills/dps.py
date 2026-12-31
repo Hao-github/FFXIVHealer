@@ -26,10 +26,11 @@ SHARED = tuple(ability(job,"second_wind","Second Wind",heal(800,SELF))
 def earth_reply(ctx):
     if not ctx.find("earths_rumination",ctx.source):
         return
-    ctx.heal(500 if ctx.find("earths_resolve",ctx.source) else 300,ctx.source)
+    potency = 500 if ctx.find("earths_resolve",ctx.source) else 300
+    ctx.heal(potency,ctx.source)
     for actor in ctx.targets(PARTY):
         if actor is not ctx.source:
-            ctx.heal(500 if ctx.find("earths_resolve",ctx.source) else 300,actor)
+            ctx.heal(potency,actor)
     ctx.execute(remove("earths_rumination",SELF))
 
 def dance_waltz(ctx):
@@ -56,12 +57,9 @@ def improvisation(ctx):
     )),SELF))
 
 def improvised_barrier(ctx):
-    stacks=min(4,(ctx.battle.now-ctx.status.applied_at)//3000)
+    stacks=min(4,(ctx.now-ctx.status.applied_at)//3000)
     ratio=(.05,.06,.07,.08,.10)[stacks]
     ctx.execute(barrier("improvised_finish",max_hp_fraction(ratio),30,PARTY))
-
-def improvised_finish(ctx):
-    ctx.execute(settle("rising_rhythm"))
 
 SKILLS = SHARED + (
     ability("mnk","mantra","Mantra",buff("mantra",15,incoming(1.1),target=PARTY)),
@@ -88,7 +86,7 @@ SKILLS = SHARED + (
     ability("dnc","ending","Ending",end_partner),
     ability("dnc","curing_waltz","Curing Waltz",dance_waltz),
     ability("dnc","improvisation","Improvisation",improvisation),
-    ability("dnc","improvised_finish","Improvised Finish",improvised_finish,requires="rising_rhythm"),
+    ability("dnc","improvised_finish","Improvised Finish",settle("rising_rhythm"),requires="rising_rhythm"),
     ability("blm","manaward","Manaward",barrier("manaward",max_hp_fraction(.3),20,SELF)),
     skill("smn","physick","Physick",SPELL,heal(400),tags=("healing_spell",)),
     ability("smn","everlasting_flight","Everlasting Flight",hot("everlasting_flight",100,21,PARTY),pet=True),

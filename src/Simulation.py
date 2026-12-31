@@ -74,9 +74,9 @@ class Simulation:
                 raise ValueError(f"Unknown actor in healing timeline: {source}, {target}")
             skill=CATALOG.resolve(self.member[source].job,str(row["name"]))
             params=_options(row.get("kwargs"))
-            for key in ("duration","damage","hits","combo","success","critical","damage_type"):
-                if _present(row.get(key)):
-                    params[key]=row[key]
+            params.update({key:row[key] for key in
+                           ("duration","damage","hits","combo","success","critical","damage_type")
+                           if _present(row.get(key))})
             self.battle.schedule_action(time,source,skill,target,**params)
             self._extend(time)
         return self

@@ -6,7 +6,7 @@ damage. This is not a DPS rotation, positional, or resource simulator.
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from heapq import heappush, heappop
 from itertools import count
@@ -46,6 +46,10 @@ class Actor:
     def alive(self):
         return self.hp > 0
 
+    def modifiers(self, kind):
+        return ((s,i,m) for s in self.statuses.values()
+                for i,m in enumerate(s.spec.modifiers) if isinstance(m,kind))
+
 @dataclass(slots=True)
 class StatusInstance:
     uid: int
@@ -65,6 +69,9 @@ class StatusInstance:
     source_multiplier: float = 1
     target_multiplier: float = 1
     critical: bool = False
+
+    def event(self, kind, **kwargs):
+        return CombatEvent(kind,self.source,self.holder,self.skill,status_uid=self.uid,**kwargs)
 
 @dataclass(frozen=True, slots=True)
 class CombatEvent:
@@ -187,31 +194,20 @@ class EffectContext:
         return True
 
     def multiplier(self, actor, direction, *, tag=None, magic=None):
-        result = 1.0
-        for inst in actor.statuses.values():
-            for idx, mod in enumerate(inst.spec.modifiers):
-                if not isinstance(mod, HealingModifier) or mod.direction is not direction:
-                    continue
-                if mod.action and not mod.action.matches(self.skill, tag, magic):
-                    continue
-                if not mod.consume or self._use(inst, idx, mod.consume):
-                    result *= mod.multiplier
-        return result
+        return prod((mod.multiplier for inst,idx,mod in actor.modifiers(HealingModifier)
+                     if mod.direction is direction
+                     and (not mod.action or mod.action.matches(self.skill,tag,magic))
+                     and (not mod.consume or self._use(inst,idx,mod.consume))), start=1.0)
 
     def cast_modifiers(self):
         # Action-dependent flags are independent of healing magic/ability category.
         if self.status is not None:
             return ()
         if self._cast_flags is None:
-            flags = []
-            for inst in tuple(self.source.statuses.values()):
-                for idx, mod in enumerate(inst.spec.modifiers):
-                    if isinstance(mod, CastModifier) and mod.action.matches(self.skill):
-                        if self._use(inst, idx, 1):
-                            flags.append(mod)
-                            if mod.free_cost:
-                                self.cost = None
-            self._cast_flags = tuple(flags)
+            self._cast_flags = tuple(mod for inst,idx,mod in self.source.modifiers(CastModifier)
+                                     if mod.action.matches(self.skill) and self._use(inst,idx,1))
+            if any(mod.free_cost for mod in self._cast_flags):
+                self.cost = None
         return self._cast_flags
 
     def critical(self):
@@ -258,11 +254,12 @@ class Battle:
         self.lifesteal_fractions = dict(lifesteal_fractions or {})
         self.natural_regen = natural_regen
         self.instances: dict[int, StatusInstance] = {}
-        self.subscriptions: dict[EventKind, set[int]] = defaultdict(set)
+        # Dict keys form an ordered set: registrations follow increasing instance IDs.
+        self.subscriptions: dict[EventKind, dict[int, None]] = defaultdict(dict)
         self._queue = []
         self._seq = count()
         self._ids = count(1)
-        self._pending = []
+        self._pending = deque()
         self._draining = False
         self._last_tick = None
         self.dots = {}
@@ -284,15 +281,14 @@ class Battle:
         if damage_type == "dot":
             return reduced
         reduced *= target.magic_defense if damage_type == "magic" else target.physical_defense
-        for inst in target.statuses.values():
-            for mod in inst.spec.modifiers:
-                if not isinstance(mod, Mitigation) or mod.damage_type not in (None, damage_type):
+        for inst,_,mod in target.modifiers(Mitigation):
+            if mod.damage_type not in (None,damage_type):
+                continue
+            if mod.next_hit:
+                if inst.reserved is not None or attack_id is None or amount <= 0:
                     continue
-                if mod.next_hit and (inst.reserved is not None or attack_id is None or amount <= 0):
-                    continue
-                reduced *= mod.multiplier
-                if mod.next_hit:
-                    inst.reserved = attack_id
+                inst.reserved = attack_id
+            reduced *= mod.multiplier
         return reduced
 
     def schedule_raid_damage(self, prepare_time, delay, target, amount, damage_type="magic",
@@ -346,14 +342,12 @@ class Battle:
 
     def run(self, until=None):
         # Bound periodic work to a scenario's external timeline, unless explicitly extended.
-        if until is not None and ms(until)<self.now:
+        if until is None and not self._queue and self._horizon <= self.now:
+            return self
+        end = (max(self._horizon, max((item[0] for item in self._queue), default=self.now))
+               if until is None else ms(until))
+        if end < self.now:
             raise ValueError("Cannot run backwards")
-        if until is None:
-            if not self._queue and self._horizon <= self.now:
-                return self
-            end = max(self._horizon, max((item[0] for item in self._queue), default=self.now))
-        else:
-            end = ms(until)
         start = self.now
         phase = self.tick_phase
         first = phase + ((start - phase + 2999) // 3000) * 3000
@@ -375,11 +369,11 @@ class Battle:
         if not source.alive or not params.get("success", True):
             return
         ctx = EffectContext(self,source,target,skill,params=params)
-        for prerequisite,replacement in skill.transforms:
-            if ctx.find(prerequisite,source):
-                skill = replacement
-                ctx = EffectContext(self,source,target,skill,params=params)
-                break
+        replacement = next((s for prerequisite,s in skill.transforms
+                            if ctx.find(prerequisite,source)),None)
+        if replacement:
+            skill = replacement
+            ctx = EffectContext(self,source,target,skill,params=params)
         if ((skill.requires and not ctx.find(skill.requires,source))
                 or any(ctx.find(id,source) for id in skill.forbids)):
             ctx.diagnostic("action prerequisites not met")
@@ -410,7 +404,7 @@ class Battle:
     def _emit(self, event):
         self.events.append((self.now, event))
         if listeners := self.subscriptions.get(event.kind):
-            self._pending.append((event,tuple(sorted(listeners))))
+            self._pending.append((event,tuple(listeners)))
         if self.observer:
             self.observer(self, event)
 
@@ -420,16 +414,15 @@ class Battle:
         self._draining = True
         try:
             # Effects enqueue follow-up events rather than recursively invoking listeners.
-            idx = 0
-            while idx < len(self._pending):
+            for idx in count():
+                if not self._pending:
+                    break
                 if idx > 10000:
                     raise RuntimeError("Event feedback loop")
-                event, listeners = self._pending[idx]
-                idx += 1
+                event,listeners = self._pending.popleft()
                 for uid in listeners:
                     if inst := self.instances.get(uid):
-                        self._fire(inst, event)
-            self._pending.clear()
+                        self._fire(inst,event)
         finally:
             self._draining = False
 
@@ -447,18 +440,20 @@ class Battle:
         for (target,name),(expires,amount,_) in tuple(self.dots.items()):
             if expires > self.now and (target,name) in self.dots:
                 self.damage(target,amount,"dot",name)
-        for uid in sorted(self.subscriptions[EventKind.TICK]):
+        for uid in tuple(self.subscriptions[EventKind.TICK]):
             if inst := self.instances.get(uid):
-                self._fire(inst,CombatEvent(EventKind.TICK,inst.source,inst.holder,
-                                            inst.skill,status_uid=uid))
+                self._fire(inst,inst.event(EventKind.TICK))
 
     def _channel_tick(self, uid):
         if inst := self.instances.get(uid):
-            self._fire(inst,CombatEvent(EventKind.CHANNEL_TICK,inst.source,inst.holder,
-                                        inst.skill,status_uid=uid))
-            if uid in self.instances and (inst.expires_at is None or
-                    self.now+inst.spec.interval_ms <= inst.expires_at):
-                self._schedule(self.now+inst.spec.interval_ms,-1,self._channel_tick,uid)
+            self._fire(inst,inst.event(EventKind.CHANNEL_TICK))
+            self._schedule_channel_tick(inst)
+
+    def _schedule_channel_tick(self, inst):
+        interval = inst.spec.interval_ms
+        if interval and inst.uid in self.instances and (
+                inst.expires_at is None or self.now+interval <= inst.expires_at):
+            self._schedule(self.now+interval,-1,self._channel_tick,inst.uid)
 
     def _fire(self, inst, event):
         if inst.uid not in self.instances or not inst.holder.alive:
@@ -470,9 +465,8 @@ class Battle:
                        for t in rule.triggers):
                 continue
             previous = inst.last_fired.get(i)
-            if previous is not None and (rule.once or self.now - previous < rule.cooldown_ms):
-                continue
-            if inst.stacks < rule.consume:
+            if inst.stacks < rule.consume or (previous is not None and
+                    (rule.once or self.now-previous < rule.cooldown_ms)):
                 continue
             inst.stacks -= rule.consume
             inst.last_fired[i] = self.now
@@ -519,9 +513,10 @@ class Battle:
                 return
             for inst in conflicts:
                 self._remove(inst)
-        for other in tuple(target.statuses.values()):
-            if spec.exclusive_group and other.spec.exclusive_group == spec.exclusive_group:
-                self._remove(other)
+        if spec.exclusive_group:
+            for other in tuple(target.statuses.values()):
+                if other.spec.exclusive_group == spec.exclusive_group:
+                    self._remove(other)
         if old := target.statuses.get(key):
             self._remove(old)
         duration = spec.duration_ms if duration_override is None else duration_override
@@ -538,16 +533,12 @@ class Battle:
                 inst.target_multiplier = ctx.multiplier(target,Direction.INCOMING,magic=spec.snapshot_magic)
         if spec.max_hp_ratio:
             self._refresh_max_hp(target)
-        for rule in spec.rules:
-            for trigger in rule.triggers:
-                self.subscriptions[trigger.kind].add(inst.uid)
+        for listeners in self._subscriptions(inst):
+            listeners[inst.uid] = None
         if expires is not None:
             self._schedule(expires,0,self._end,inst.uid)
-        if spec.interval_ms and (expires is None or self.now+spec.interval_ms <= expires):
-            self._schedule(self.now+spec.interval_ms,-1,self._channel_tick,inst.uid)
-        self._emit(CombatEvent(EventKind.APPLY,ctx.source,target,ctx.skill,
-                               status_uid=inst.uid,name=spec.id,
-                               hp_after=target.hp,max_hp=target.max_hp))
+        self._schedule_channel_tick(inst)
+        self._emit(inst.event(EventKind.APPLY,name=spec.id,hp_after=target.hp,max_hp=target.max_hp))
         return inst
 
     def _refresh_max_hp(self, target):
@@ -580,22 +571,24 @@ class Battle:
 
     def _end(self, uid, kind=EventKind.EXPIRE):
         if inst := self.instances.get(uid):
-            self._fire(inst,CombatEvent(kind,inst.source,inst.holder,inst.skill,status_uid=uid))
+            self._fire(inst,inst.event(kind))
             self._remove(inst)
             self._emit(CombatEvent(kind,inst.source,inst.holder,inst.skill,name=inst.spec.id))
+
+    def _subscriptions(self, inst):
+        return (self.subscriptions[t.kind] for r in inst.spec.rules for t in r.triggers)
 
     def _remove(self, inst):
         if self.instances.pop(inst.uid,None) is None:
             return
         inst.holder.statuses.pop(self._key(inst.spec,inst.source),None)
-        for rule in inst.spec.rules:
-            for trigger in rule.triggers:
-                self.subscriptions[trigger.kind].discard(inst.uid)
+        for listeners in self._subscriptions(inst):
+            listeners.pop(inst.uid,None)
         if inst.spec.max_hp_ratio:
             self._refresh_max_hp(inst.holder)
 
     def damage(self, target_id, amount, damage_type="magic", name="Damage"):
-        targets = tuple(self.actors.values()) if target_id is None else (self.actors[target_id],)
+        targets = self.actors.values() if target_id is None else (self.actors[target_id],)
         attack_id = None if damage_type == "dot" else next(self._ids)
         packet = [(a,self._mitigated(a,amount,damage_type,attack_id=attack_id))
                   for a in targets if a.alive]
@@ -608,8 +601,11 @@ class Battle:
             if not target.alive:
                 continue
             incoming = remaining = max(0,int(amount))
-            for inst in sorted(target.statuses.values(),key=lambda s:(s.applied_at,s.uid)):
-                if not inst.barrier or not remaining:
+            # Status dict insertion order is shield application order.
+            for inst in target.statuses.values():
+                if not remaining:
+                    break
+                if not inst.barrier:
                     continue
                 used = min(inst.barrier,remaining)
                 inst.barrier -= used
@@ -617,7 +613,7 @@ class Battle:
                 if inst.barrier == 0:
                     broken.append(inst)
             if target.hp-remaining <= 0:
-                for uid in sorted(self.subscriptions[EventKind.LETHAL]):
+                for uid in tuple(self.subscriptions[EventKind.LETHAL]):
                     if inst := self.instances.get(uid):
                         self._fire(inst,CombatEvent(EventKind.LETHAL,target=target,amount=remaining))
             floor = max((s.spec.hp_floor for s in target.statuses.values()),default=0)
@@ -638,8 +634,7 @@ class Battle:
             self._emit(CombatEvent(EventKind.HP_CHANGED,target=event.target,
                                    hp_before=event.hp_before,hp_after=event.hp_after,max_hp=event.max_hp))
         for inst in broken:
-            self._fire(inst,CombatEvent(EventKind.SHIELD_BROKEN,inst.source,inst.holder,
-                                        inst.skill,status_uid=inst.uid))
+            self._fire(inst,inst.event(EventKind.SHIELD_BROKEN))
             if not inst.barrier:
                 self._remove(inst)
         for event in results:
