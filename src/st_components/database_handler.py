@@ -36,3 +36,15 @@ class DatabaseHandler:
     test_healing_timeline
     LEFT JOIN skill_translate on test_healing_timeline.name = skill_translate.cn_name;"""
         return self.query(x)
+
+    def resolve_healing_names(self, frame):
+        """Use the old translation table only for display-name compatibility.
+
+        New English names and canonical IDs are resolved by the skill catalog,
+        even if the database has never seen them.
+        """
+        translations = self.query("SELECT cn_name,en_name FROM skill_translate")
+        lookup = dict(zip(translations["cn_name"], translations["en_name"]))
+        result = frame.copy()
+        result["name"] = result["name"].map(lambda name: lookup.get(name, name))
+        return result

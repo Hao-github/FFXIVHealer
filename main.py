@@ -10,6 +10,7 @@ from src.st_components.healing_tab import get_healing_table
 
 def main():
     db_handler = DatabaseHandler()
+    player_df = get_players_df(db_handler)
     raid_tab, healing_tab, result_tab, other_tab = st.tabs(
         ["BOSS时间轴", "奶轴编辑", "结果折线图", "其他事项"]
     )
@@ -20,17 +21,16 @@ def main():
             return
 
     with healing_tab:
-        healing_df = get_healing_table(db_handler)
+        healing_df = get_healing_table(db_handler, player_df["name"].to_list())
         if healing_df.empty:
             return
 
     click_run = st.sidebar.button("RUN!", type="primary")
-    player_df = get_players_df(db_handler)
     if click_run:
         output, evaluation = (
             Simulation(player_df)
             .add_raid_timeline(raid_df)
-            .add_healing_timeline(db_handler.query_chinese_healing_timeline())
+            .add_healing_timeline(db_handler.resolve_healing_names(healing_df))
             .run(0.01)
         )
         with result_tab:

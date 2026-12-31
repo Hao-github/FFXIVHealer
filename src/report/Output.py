@@ -1,11 +1,9 @@
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from typing import Any
-from pyecharts.charts import Line
-from pyecharts.commons.utils import JsCode
-import pyecharts.options as opts
 
-from ..models.player import Player
-from ..models.Event import Event
+from ..engine.combat import Actor, CombatEvent
 
 js_string = """
 function customTooltip(params) {
@@ -37,7 +35,7 @@ function customTooltip(params) {
 @dataclass
 class Snapshot:
     time: float
-    event: Event
+    event: CombatEvent
     player_info: dict[str, Any] = field(default_factory=dict)
 
 
@@ -45,19 +43,26 @@ class Output:
     def __init__(self) -> None:
         self.snapshot_list: list[Snapshot] = []
 
-    def add_snapshot(self, time: float, player_list: dict[str, Player], event: Event):
+    def add_snapshot(self, time: float, player_list: dict[str, Actor], event: CombatEvent):
         player_info = {
             name: {
                 "hp": player.hp,
-                "extra": player.remaining_status,
+                "extra": {inst.spec.id: max(0,(inst.expires_at-time*1000)/1000)
+                          for inst in player.statuses.values() if inst.expires_at is not None},
                 "job": player.job,
-                "event": event.name,
+                "event": event.label,
             }
             for name, player in player_list.items()
         }
         self.snapshot_list.append(Snapshot(round(time, 2), event, player_info))
 
-    def show_line(self) -> Line:
+    def show_line(self):
+        from pyecharts.charts import Line
+        from pyecharts.commons.utils import JsCode
+        import pyecharts.options as opts
+
+        if not self.snapshot_list:
+            return Line()
         time_list = [snapshot.time for snapshot in self.snapshot_list]
         result = Line().add_xaxis(time_list)
 

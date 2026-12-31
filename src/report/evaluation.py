@@ -1,23 +1,24 @@
-from ..models.player import Player
-from ..models.Record import Record
-
+"""Evaluation uses generic action metadata, not specific jobs or slot names."""
+from src.engine.combat import EventKind
+from src.skills import CATALOG
 
 class Evaluation:
-    def __init__(self) -> None:
-        self.gcd_cost: float = 0
-        self.cooperation: int = 0
-        self.tolerance: int = 0
-        self.output = open("output.txt", "w", encoding="utf-8")
+    def __init__(self):
+        self.gcd_cost=0.0
+        self.cooperation=0
+        self.tolerance=0
+        self.warnings=[]
 
-    def update(self, record: Record, time: float):
-        user = record.eventList[0].user
-        if time > 0 and record.costType:
-            self.gcd_cost += (
-                getattr(user, (record.costType + "_potency"), 0)
-                * user.damage_per_potency
-            )
-        if not record.fromHot and user.name not in ["H1", "H2"]:
-            self.cooperation += 1
+    def update(self,event,time):
+        if event.kind is EventKind.ACTION_RESOLVED and event.actor and event.skill:
+            job=CATALOG.job(event.actor.job)
+            if time>0 and event.cost:
+                potency={"gcd":job.gcd_potency,"ether":job.ether_potency}.get(event.cost,0)
+                self.gcd_cost+=potency*event.actor.potency
+            if job.role!="healer" and event.skill.effects:
+                self.cooperation+=1
+        if event.kind is EventKind.DAMAGE_RECEIVED and event.target and not event.target.alive:
+            self.warning_danger(event.target,time)
 
-    def warning_danger(self, player: Player, time: float):
-        self.output.write(f"{player.name}可能会或已经在{round(time, 2)}死亡")
+    def warning_danger(self,player,time):
+        self.warnings.append(f"{player.id}在{round(time,2)}死亡")
