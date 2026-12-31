@@ -51,7 +51,10 @@ class Simulation:
             if delay<0:
                 raise ValueError("Damage delay cannot be negative")
             target=row.get("target")
-            target=target if target in self.member else None
+            if not _present(target) or str(target).lower() in ("","party","all"):
+                target=None
+            elif target not in self.member:
+                raise ValueError(f"Unknown raid target: {target}")
             extra=_options(row.get("extra_info"))
             if extra and extra.get("type")!="Dot":
                 raise ValueError(f"Unsupported raid extra_info type: {extra.get('type')}")

@@ -20,8 +20,13 @@ def heals(battle,*,target=None):
 class RegistryTests(unittest.TestCase):
     def test_catalog_and_legacy_aliases(self):
         self.assertEqual(len(JOBS),21)
-        self.assertGreater(len(CATALOG.by_id),900)
+        self.assertLess(len(CATALOG.by_id),250)
+        self.assertFalse(any(s.id.endswith(".bloodbath") for s in CATALOG.by_id.values()))
         self.assertGreaterEqual(sum(bool(x.effects) for x in CATALOG.by_id.values()),190)
+        self.assertEqual(CATALOG.resolve("war","GCD").category.value,"weaponskill")
+        self.assertEqual(CATALOG.resolve("sge","GCD").category.value,"spell")
+        with self.assertRaises(ValueError):
+            CATALOG.resolve("war","Overpower")
         self.assertEqual(CATALOG.resolve("WhiteMage","CureII").id,"whm.cure_ii")
         self.assertEqual(CATALOG.resolve("Sage","EkurasianDignosis").id,"sge.eukrasian_diagnosis")
         self.assertEqual(CATALOG.resolve("Warrior","TrillOfBattle").id,"war.thrill_of_battle")
@@ -187,8 +192,8 @@ class RuleTests(unittest.TestCase):
     def test_bloodwhetting_on_hits_not_timers(self):
         b=Battle(actors("war"),tick_phase=.5)
         cast(b,0,"Bloodwhetting","caster")
-        cast(b,1,"Overpower","caster",hits=3)
-        cast(b,9,"Overpower","caster",hits=3)
+        cast(b,1,"GCD","caster",hits=3)
+        cast(b,9,"GCD","caster",hits=3)
         b.run(10)
         self.assertEqual(len(heals(b,target="caster")),3)
 
@@ -196,7 +201,7 @@ class RuleTests(unittest.TestCase):
         b=Battle(actors("drk",hp=10000),tick_phase=.5)
         cast(b,0,"Living Dead","caster")
         b.schedule_damage(1,"caster",15000)
-        cast(b,2,"Hard Slash","caster")
+        cast(b,2,"GCD","caster")
         b.run(12)
         self.assertTrue(b.actors["caster"].alive)
         self.assertEqual(b.actors["caster"].hp,10000)
@@ -229,18 +234,132 @@ class RuleTests(unittest.TestCase):
         b.run(2)
         self.assertEqual(b.actors["target"].hp,95000)
 
-    def test_lifesteal_does_not_invent_fraction(self):
-        b=Battle(actors("mnk"),tick_phase=.5,lifesteal_fractions={"mnk.bloodbath":.25})
-        cast(b,0,"Bloodbath","caster")
-        cast(b,1,"Bootshine","caster",damage=10000)
+    def test_life_surge_requires_actual_outgoing_damage(self):
+        b=Battle(actors("drg"),tick_phase=.5)
+        cast(b,0,"Life Surge","caster")
+        cast(b,1,"GCD","caster",damage=10000)
         b.run(2)
-        self.assertEqual(heals(b,target="caster"),[(1000,2500,"mnk.bloodbath")])
-        b=Battle(actors("mnk"),tick_phase=.5)
-        cast(b,0,"Bloodbath","caster")
-        cast(b,1,"Bootshine","caster")
+        self.assertEqual(heals(b,target="caster"),[(1000,1000,"drg.life_surge")])
+        b=Battle(actors("drg"),tick_phase=.5)
+        cast(b,0,"Life Surge","caster")
+        cast(b,1,"GCD","caster")
         b.run(2)
         self.assertTrue(b.diagnostics)
-        self.assertFalse(heals(b))
+        self.assertFalse(heals(b,target="caster"))
+
+    def test_raid_damage_batch_is_order_independent(self):
+        for reverse in (False,True):
+            a,t,o=actors("whm")
+            b=Battle((o,t,a) if reverse else (a,t,o),tick_phase=.5)
+            cast(b,0,"Liturgy of the Bell","caster")
+            b.schedule_raid_damage(1,1,None,10000)
+            b.run(2)
+            self.assertEqual([x.hp for x in (a,t,o)],[94000]*3)
+
+    def test_threshold_uses_hp_at_impact_not_after_another_heal(self):
+        a,t,o=actors("whm")
+        o.job="sch"
+        b=Battle((a,t,o),tick_phase=.5)
+        cast(b,0,"Liturgy of the Bell","caster")
+        b.schedule_action(0,"other",CATALOG.resolve("sch","Excogitation"),"target")
+        b.schedule_damage(1,None,51000)
+        b.run(1)
+        self.assertEqual(t.hp,61000)
+        self.assertTrue(any(e.skill and e.skill.id=="sch.excogitation" and
+                            e.kind is EventKind.HEAL_RESOLVED for _,e in b.events))
+
+    def test_attack_gcd_hit_counts(self):
+        b=Battle(actors("sge"),tick_phase=.5)
+        cast(b,0,"Kardia")
+        cast(b,1,"GCD","caster",hits=0)
+        cast(b,2,"GCD","caster",hits=3)
+        cast(b,3,"Diagnosis")
+        b.run(3)
+        self.assertEqual([x[0] for x in heals(b,target="target")],[2000,3000])
+        b=Battle(actors("war"),tick_phase=.5)
+        cast(b,0,"Bloodwhetting","caster")
+        cast(b,1,"GCD","caster",hits=0)
+        cast(b,2,"GCD","caster",hits=3)
+        b.run(3)
+        self.assertEqual([v for _,v,_ in heals(b,target="caster")],[4000]*3)
+        b=Battle(actors("drk"),tick_phase=.5)
+        cast(b,0,"Abyssal Drain","caster",hits=3)
+        cast(b,1,"Abyssal Drain","caster",hits=0)
+        b.run(2)
+        self.assertEqual([v for _,v,_ in heals(b,target="caster")],[5000]*3)
+
+    def test_next_hit_mitigation_reserved_at_prepare(self):
+        b=Battle(actors("sam"),tick_phase=.9)
+        cast(b,0,"Tengentsu","caster")
+        b.schedule_raid_damage(1,1,"caster",1000)
+        b.schedule_raid_damage(1.1,1.1,"caster",1000)
+        b.run(2.2)
+        received=[e.amount for _,e in b.events if e.kind is EventKind.DAMAGE_RECEIVED]
+        self.assertEqual(received,[900,1000])
+
+    def test_dot_refresh_shared_phase_and_cleanse(self):
+        b=Battle(actors("whm"),tick_phase=.5)
+        b.schedule_dot(0,"target",1000,12,"bleed",dispellable=True)
+        b.schedule_dot(2,"target",2000,12,"bleed",dispellable=True)
+        cast(b,4,"Esuna")
+        b.run(15)
+        self.assertEqual([(t,e.amount) for t,e in b.events if e.kind is EventKind.DAMAGE_RECEIVED],
+                         [(500,1000),(3500,2000)])
+
+    def test_overlapping_max_hp_recomputed_on_expiry(self):
+        a,t,o=actors("war")
+        o.job="sch"
+        b=Battle((a,t,o),tick_phase=.5)
+        cast(b,0,"Thrill of Battle","caster")
+        b.schedule_action(5,"other",CATALOG.resolve("sch","Protraction"),"caster")
+        b.run(6)
+        self.assertEqual(a.max_hp,132000)
+        b.run(11)
+        self.assertEqual(a.max_hp,110000)
+        b.run(16)
+        self.assertEqual(a.max_hp,100000)
+
+    def test_followup_requires_and_consumes_its_status(self):
+        b=Battle(actors("whm"),tick_phase=.5)
+        cast(b,0,"Divine Caress","caster")
+        cast(b,1,"Temperance","caster")
+        cast(b,2,"Divine Caress","caster")
+        cast(b,3,"Divine Caress","caster")
+        b.run(3)
+        self.assertEqual(sum(e.skill.id=="whm.divine_caress" for _,e in b.events
+                             if e.kind is EventKind.ACTION_RESOLVED),1)
+        self.assertIn("whm.divine_caress: action prerequisites not met",b.diagnostics)
+
+    def test_seraphism_transforms_and_dissipation_blocks_pet(self):
+        b=Battle(actors("sch"),tick_phase=.5)
+        cast(b,0,"Manifestation")
+        cast(b,1,"Seraphism","caster")
+        cast(b,2,"Adloquium")
+        cast(b,3,"Dissipation","caster")
+        cast(b,22,"Dissipation","caster")
+        cast(b,23,"Embrace")
+        b.run(23)
+        actions=[e.skill.id for _,e in b.events if e.kind is EventKind.ACTION_RESOLVED]
+        self.assertEqual(actions,["sch.seraphism","sch.manifestation","sch.dissipation"])
+        self.assertIn("sch.embrace: action prerequisites not met",b.diagnostics)
+
+    def test_eukrasia_transforms_action(self):
+        b=Battle(actors("sge"),tick_phase=.5)
+        cast(b,0,"Eukrasia","caster")
+        cast(b,1,"Diagnosis")
+        cast(b,2,"Diagnosis")
+        b.run(2)
+        self.assertEqual([x[2] for x in heals(b,target="target")],
+                         ["sge.eukrasian_diagnosis","sge.diagnosis"])
+
+    def test_improvisation_early_interrupt_does_not_grant_barrier(self):
+        b=Battle(actors("dnc"),tick_phase=.5)
+        cast(b,0,"Improvisation","caster",duration=12)
+        cast(b,1,"GCD","caster")
+        b.run(25)
+        self.assertFalse(any(s.spec.id=="improvised_finish" for a in b.actors.values()
+                             for s in a.statuses.values()))
+        self.assertEqual([t for t,_,_ in heals(b,target="target")],[500,3500,6500,9500,12500])
 
 if __name__=="__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-"""Immutable skill declarations; no dependency on combat state or UI."""
+"""Immutable definitions. Runtime state lives exclusively in the combat engine."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -6,7 +6,7 @@ from enum import Enum, auto
 from typing import Callable, TYPE_CHECKING, TypeAlias
 
 if TYPE_CHECKING:
-    from src.engine.combat import EffectContext
+    from src.engine.combat import Actor, CombatEvent, EffectContext, StatusInstance
 
 class Kind(str, Enum):
     SPELL = "spell"
@@ -45,59 +45,14 @@ class EventKind(Enum):
     APPLY = auto()
     LETHAL = auto()
 
-class EndReason(Enum):
-    EXPIRED = auto()
-    RELEASED = auto()
-    CONSUMED = auto()
-    REPLACED = auto()
-    BROKEN = auto()
-    DEATH = auto()
+class Direction(Enum):
+    OUTGOING = auto()
+    INCOMING = auto()
 
-class Field(Enum):
-    DAMAGE = auto()
-    HEAL = auto()
-    EFFECTIVE_HEAL = auto()
-
-@dataclass(frozen=True, slots=True)
-class Potency:
-    value: float
-
-@dataclass(frozen=True, slots=True)
-class FullHP:
-    pass
-
-@dataclass(frozen=True, slots=True)
-class PerStack:
-    potency: float
-
-@dataclass(frozen=True, slots=True)
-class HPScaled:
-    minimum: float
-    maximum: float
-    threshold: float
-
-@dataclass(frozen=True, slots=True)
-class EventFraction:
-    field: Field
-    fraction: float
-
-@dataclass(frozen=True, slots=True)
-class MaxHPFraction:
-    fraction: float
-    source: bool = False
-
-@dataclass(frozen=True, slots=True)
-class PreviousHealFraction:
-    fraction: float
-    critical_only: bool = False
-
-@dataclass(frozen=True, slots=True)
-class StoredDamage:
-    potency: float
-    fraction: float
-
-Amount: TypeAlias = (Potency | FullHP | PerStack | HPScaled | EventFraction |
-                     MaxHPFraction | PreviousHealFraction | StoredDamage)
+# Formulas return (potency, fixed HP). Only potency receives healing modifiers.
+# Most skills need a number; rare formulas are ordinary functions.
+Amount: TypeAlias = float | Callable[["EffectContext", "Actor"], tuple[float, float]]
+Effect: TypeAlias = Callable[["EffectContext"], None]
 
 @dataclass(frozen=True, slots=True)
 class ActionFilter:
@@ -105,80 +60,36 @@ class ActionFilter:
     ids: frozenset[str] = frozenset()
     tags: frozenset[str] = frozenset()
 
+    def matches(self, skill, tag=None, magic=None):
+        kind = Kind.SPELL if magic is True else Kind.ABILITY if magic is False else skill.category
+        return ((self.kind is None or self.kind is kind)
+                and (not self.ids or skill.id in self.ids)
+                and self.tags <= (skill.tags | ({tag} if tag else set())))
+
 @dataclass(frozen=True, slots=True)
 class Trigger:
     kind: EventKind
-    actor: Target | None = None
-    target: Target | None = None
-    action: ActionFilter | None = None
-    current: bool = False
-    direct: bool = False
-    hp_threshold: float | None = None
-    inclusive: bool = True
-    damage_type: str | None = None
-
-class Direction(Enum):
-    OUTGOING = auto()
-    INCOMING = auto()
-    DAMAGE_TAKEN = auto()
+    condition: Callable[["StatusInstance", "CombatEvent"], bool] | None = None
 
 @dataclass(frozen=True, slots=True)
-class Modifier:
+class HealingModifier:
     direction: Direction
     multiplier: float = 1
     action: ActionFilter | None = None
-    force_crit: bool = False
-    convert_barrier: bool = False
-    free_cost: bool = False
     consume: int = 0
+
+@dataclass(frozen=True, slots=True)
+class Mitigation:
+    multiplier: float
     damage_type: str | None = None
+    next_hit: bool = False
 
 @dataclass(frozen=True, slots=True)
-class Heal:
-    amount: Amount
-    target: Selector = Target.SELECTED
-    # An explicit override is useful for healing triggered by damage spells.
-    magic: bool | None = None
-    tag: str | None = None
-    snapshot: Snapshot = Snapshot.LIVE
-    coefficient: float = 1
-
-@dataclass(frozen=True, slots=True)
-class StatusRef:
-    id: str | None = None  # None = the currently executing status instance
-    target: Selector = Target.HOLDER
-    own: bool = True
-
-@dataclass(frozen=True, slots=True)
-class ApplyStatus:
-    status: StatusSpec
-    target: Selector = Target.SELECTED
-
-@dataclass(frozen=True, slots=True)
-class RemoveStatus:
-    ref: StatusRef
-
-@dataclass(frozen=True, slots=True)
-class ReleaseStatus:
-    ref: StatusRef
-
-@dataclass(frozen=True, slots=True)
-class BindLink:
-    key: str
-    target: Selector = Target.SELECTED
-
-@dataclass(frozen=True, slots=True)
-class RefillBarrier:
-    pass
-
-@dataclass(frozen=True, slots=True)
-class StoreEvent:
-    field: Field
-
-@dataclass(frozen=True, slots=True)
-class Custom:
-    """Small, skill-local escape hatch; handler uses public EffectContext services."""
-    handler: Callable[[EffectContext], None]
+class CastModifier:
+    action: ActionFilter
+    force_crit: bool = False
+    free_cost: bool = False
+    convert_barrier: bool = False
 
 @dataclass(frozen=True, slots=True)
 class Rule:
@@ -194,21 +105,17 @@ class StatusSpec:
     duration_ms: int | None
     stacks: int = 0
     rules: tuple[Rule, ...] = ()
-    modifiers: tuple[Modifier, ...] = ()
+    modifiers: tuple[HealingModifier | Mitigation | CastModifier, ...] = ()
     barrier: Amount | None = None
     barrier_group: str | None = None
     snapshot: Snapshot = Snapshot.LIVE
+    snapshot_magic: bool | None = None
     max_hp_ratio: float = 0
     hp_floor: int = 0
     exclusive_group: str | None = None
     source_independent: bool = False
-    coefficient: float = 1
-    # A shield consumed by another action must not fire its expiry rule.
-    expire_on_break: bool = False
+    keep_empty: bool = False
     interval_ms: int | None = None
-
-Effect: TypeAlias = (Heal | ApplyStatus | RemoveStatus | ReleaseStatus |
-                     BindLink | RefillBarrier | StoreEvent | Custom)
 
 @dataclass(frozen=True, slots=True)
 class SkillSpec:
@@ -220,6 +127,7 @@ class SkillSpec:
     tags: frozenset[str] = frozenset()
     aliases: tuple[str, ...] = ()
     cost: str | None = None
-    # Event-only offensive entries do not calculate enemy damage.
-    event_only: bool = False
     pet: bool = False
+    requires: str | None = None
+    forbids: tuple[str, ...] = ()
+    transforms: tuple[tuple[str,str], ...] = ()

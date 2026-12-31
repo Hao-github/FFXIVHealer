@@ -1,5 +1,5 @@
 """One catalog for all jobs. Upper layers work with IDs and aliases only."""
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from types import MappingProxyType
 import re
 
@@ -8,7 +8,6 @@ from .dsl import skill
 from .healers import SKILLS as HEALER_SKILLS
 from .tanks import SKILLS as TANK_SKILLS
 from .dps import SKILLS as DPS_SKILLS
-from .action_metadata import ACTION_METADATA
 
 def normalize(name):
     return re.sub(r"[^a-z0-9]", "", name.lower())
@@ -66,21 +65,10 @@ class Catalog:
                 if key in aliases and aliases[key]!=entry.id:
                     raise ValueError(f"Duplicate alias: {entry.job}/{name}")
                 aliases[key]=entry.id
-        # Official action kinds and tags complement specific healing definitions.
-        for job,rows in ACTION_METADATA.items():
-            for name,kind,attack in rows:
-                key=(job,normalize(name))
-                if key in aliases:
-                    entry=entries[aliases[key]]
-                    if attack and "attack" not in entry.tags:
-                        entries[entry.id]=replace(entry,tags=entry.tags|{"attack"})
-                    continue
-                entry=skill(job,slug(name),name,Kind(kind),event_only=True,
-                            tags=("attack",) if attack else ())
-                if entry.id in entries:
-                    raise ValueError(f"Duplicate metadata ID: {entry.id}")
-                entries[entry.id]=entry
-                aliases[key]=entry.id
+        # Generic offensive GCDs are event inputs, not a full job-action catalog.
+        self._gcd = {j.id: skill(j.id,"attack_gcd","Attack GCD",
+                             Kind.SPELL if j.role in ("healer","caster") else Kind.WEAPONSKILL,
+                             tags=("attack",)) for j in JOBS}
         self.by_id=MappingProxyType(entries)
         self._aliases=MappingProxyType(aliases)
         self._by_job=MappingProxyType({j.id:tuple(s for s in entries.values() if s.job==j.id)
@@ -99,6 +87,8 @@ class Catalog:
             if entry.job != job:
                 raise ValueError(f"{name} does not belong to {job}")
             return entry
+        if normalize(name) in ("gcd","attackgcd",normalize(f"{job}.attack_gcd")):
+            return self.by_id.get(f"{job}.attack_gcd",self._gcd[job])
         try:
             return self.by_id[self._aliases[job,normalize(name)]]
         except KeyError:
