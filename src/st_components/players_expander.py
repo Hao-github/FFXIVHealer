@@ -1,18 +1,22 @@
+"""Legacy Streamlit party configuration and persistence of role, HP and potency inputs."""
 import pandas as pd
 import streamlit as st
 
 from src.st_components.database_handler import DatabaseHandler
+from src.skills import CATALOG, JOBS
 
 
 player_db_str = "test_player_info"
 
 
 def get_players_df(db_handler: DatabaseHandler):
+    """Edit team configuration in session state; persist the table only on Save."""
     default_df = db_handler.query(f"SELECT * FROM {player_db_str}")
     if "player_df" not in st.session_state:
         st.session_state["player_df"] = default_df
 
     job_df = db_handler.query("SELECT * FROM job_translate").set_index("en_name")
+    job_names = [job.name for job in JOBS]
     with st.sidebar.expander("队伍配置"):
         for i, tab in enumerate(st.tabs(default_df["name"].to_list())):
             row = default_df.iloc[i]
@@ -20,13 +24,14 @@ def get_players_df(db_handler: DatabaseHandler):
                 col1, col2 = st.columns([3, 1])
                 selected_job = col1.selectbox(
                     f"{row['name']}_job",
-                    options=job_df.index.values,
+                    options=job_names,
                     label_visibility="collapsed",
-                    format_func=lambda x: job_df.loc[x, "cn_name"],
+                    format_func=lambda x: job_df.loc[x, "cn_name"] if x in job_df.index else x,
                     key=f"{row['name']}_job",
-                    index=job_df.index.get_loc(row["job"]),  # type: ignore
+                    index=job_names.index(CATALOG.job(row["job"]).name),  # type: ignore
                 )
-                col2.image(bytes(job_df.loc[selected_job, "image_data"]), width=40)  # type: ignore
+                if selected_job in job_df.index and job_df.loc[selected_job, "image_data"]:
+                    col2.image(bytes(job_df.loc[selected_job, "image_data"]), width=40)
                 st.number_input(
                     "生命值上限",
                     step=1,
@@ -41,7 +46,7 @@ def get_players_df(db_handler: DatabaseHandler):
                     key=f"{row['name']}_potency",
                     value=float(row["potency"]),
                 )
-                if selected_job in ["Scholar", "WhiteMage", "Sage"]:
+                if CATALOG.job(selected_job).role == "healer":
                     st.number_input(
                         "咏速",
                         step=0.01,

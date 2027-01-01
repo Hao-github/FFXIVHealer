@@ -1,11 +1,10 @@
+"""Legacy reporting: capture HP and visible statuses from events and build the HP chart."""
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from typing import Any
-from pyecharts.charts import Line
-from pyecharts.commons.utils import JsCode
-import pyecharts.options as opts
 
-from ..models.player import Player
-from ..models.Event import Event
+from ..engine.combat import Actor, CombatEvent
 
 js_string = """
 function customTooltip(params) {
@@ -17,7 +16,7 @@ function customTooltip(params) {
         const skillDetails = Object.entries(param.data[2])
             .map(([skillName, remainingTime]) => {
                 const imgTag = `<img src="app/static/images/skill/${skillName}.png" alt="${skillName}" style="width: 15px; height: 20px;">`;
-                const remainingTimeSpan = `<span style="display: block; margin-top: -10px; font-size: 12px;">${remainingTime.toFixed(1)}</span>`;
+                const remainingTimeSpan = `<span style="display: block; margin-top: -10px; font-size: 12px;">${remainingTime === null ? "∞" : remainingTime.toFixed(1)}</span>`;
                 return `<div style="display: inline-block; text-align: center; margin-right: 5px; vertical-align: middle; width: 25px">${imgTag}${remainingTimeSpan}</div>`;
             })
             .join('');
@@ -36,28 +35,43 @@ function customTooltip(params) {
 
 @dataclass
 class Snapshot:
+    """Captured report row: timestamp, combat event and per-player display state."""
     time: float
-    event: Event
+    event: CombatEvent
     player_info: dict[str, Any] = field(default_factory=dict)
 
 
 class Output:
+    """Collect full snapshots for the legacy HP chart."""
     def __init__(self) -> None:
         self.snapshot_list: list[Snapshot] = []
 
-    def add_snapshot(self, time: float, player_list: dict[str, Player], event: Event):
+    def add_snapshot(self, time: float, player_list: dict[str, Actor], event: CombatEvent, dots=None):
+        """Capture HP plus remaining visible status/DoT durations; time is in seconds."""
+        dots = dots or {}
         player_info = {
             name: {
                 "hp": player.hp,
-                "extra": player.remaining_status,
+                "extra": {**{inst.spec.id: None if inst.expires_at is None
+                                         else max(0,(inst.expires_at-time*1000)/1000)
+                            for inst in player.statuses.values() if inst.spec.display},
+                          **{dot_name: max(0,(data[0]-time*1000)/1000)
+                             for (target,dot_name),data in dots.items() if target == name}},
                 "job": player.job,
-                "event": event.name,
+                "event": event.label,
             }
             for name, player in player_list.items()
         }
         self.snapshot_list.append(Snapshot(round(time, 2), event, player_info))
 
-    def show_line(self) -> Line:
+    def show_line(self):
+        """Render the collected snapshots as an interactive pyecharts line chart."""
+        from pyecharts.charts import Line
+        from pyecharts.commons.utils import JsCode
+        import pyecharts.options as opts
+
+        if not self.snapshot_list:
+            return Line()
         time_list = [snapshot.time for snapshot in self.snapshot_list]
         result = Line().add_xaxis(time_list)
 

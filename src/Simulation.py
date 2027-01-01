@@ -1,120 +1,103 @@
-from functools import partial
+"""Legacy DataFrame adapter: convert timeline rows to Battle events and collect reports."""
+import json
+
 import pandas as pd
+
+from .engine.combat import Actor, Battle, EventKind
+from .skills import CATALOG
 from .utils import str_to_timestamp
 from .report.Output import Output
-from .report.Evaluation import Evaluation
-from .models.player import allPlayer, Player
-from .models.Event import Event
-from .models.Record import RecordQueue, Record
-from .models.Jobs.constant import STR2JOB_CLASSES
+from .report.evaluation import Evaluation
 
+def _present(value):
+    """Recognize missing scalar values without applying pandas NA checks to containers."""
+    return value is not None and (not pd.api.types.is_scalar(value) or not pd.isna(value))
+
+def _time(value):
+    """Normalize a signed timestamp string or numeric seconds."""
+    return str_to_timestamp(value) if isinstance(value,str) else float(value)
+
+def _options(value):
+    """Copy/parse optional JSON-object parameters from a timeline row."""
+    if not _present(value) or value == "":
+        return {}
+    if isinstance(value,dict):
+        return value.copy()
+    result=json.loads(value)
+    if not isinstance(result,dict):
+        raise ValueError("Timeline kwargs must be a JSON object")
+    return result
 
 class Simulation:
-    def __init__(self, player_df: pd.DataFrame) -> None:
-        # 初始化成员（角色）字典
-        self.member: dict[str, Player] = {
-            row["name"]: STR2JOB_CLASSES[row["job"]](row["hp"], row["potency"])
-            for _, row in player_df.iterrows()
-        }
-        # 初始化事件记录队列
-        self.record_queue: RecordQueue = RecordQueue()
-        # 初始化输出和评价
-        self.output: Output = Output()
-        self.evaluation: Evaluation = Evaluation()
+    """Bridge legacy player, raid and skill tables to a single Battle."""
+    def __init__(self,player_df,*,seed=None,tick_phase=None,crit_rate=0.0):
+        """Build actors with job defense defaults; seed/tick_phase and crit_rate control reproducibility and random critical heals."""
+        actors=[]
+        for row in player_df.to_dict("records"):
+            job=CATALOG.job(row["job"])
+            actors.append(Actor(str(row["name"]),job.name,int(row["hp"]),float(row["potency"]),
+                float(row.get("physical_defense",job.physical_defense)),
+                float(row.get("magic_defense",job.magic_defense))))
+        self.output=Output()
+        self.evaluation=Evaluation()
+        self.battle=Battle(actors,seed=seed,tick_phase=tick_phase,crit_rate=crit_rate,
+                           observer=self._observe,
+                           natural_regen=True)
+        self.member=self.battle.actors
+        self._end=None
 
-    def add_raid_timeline(self, raid_df: pd.DataFrame):
-        # 创建一个事件构建器
-        create_event = partial(Event.from_row, user=Player("boss", 0, 0, 0, 0))
-        # 遍历团队数据，添加团队时间轴
-        for _, row in raid_df.iterrows():
-            time = str_to_timestamp(row["prepare_time"])
-            # 使用字典查找目标，如果找不到则默认为全体玩家
-            target = self.member.get(row["target"], allPlayer)
-            event = create_event(row, target=target)
-            # 将事件推送到记录队列中
-            self.record_queue.push(time, Record([event], delay=row["delay"]))
+    def _extend(self,time):
+        """Track the latest external input endpoint, including DoT duration."""
+        self._end=time if self._end is None else max(self._end,time)
+
+    def add_raid_timeline(self,raid_df):
+        """Schedule boss preparation and impact; an absent/party target means all actors."""
+        for row in raid_df.to_dict("records"):
+            time=_time(row["prepare_time"])
+            delay=float(row["delay"]) if _present(row.get("delay")) else 0
+            if delay<0:
+                raise ValueError("Damage delay cannot be negative")
+            target=row.get("target")
+            if not _present(target) or str(target).lower() in ("","party","all"):
+                target=None
+            elif target not in self.member:
+                raise ValueError(f"Unknown raid target: {target}")
+            extra=_options(row.get("extra_info"))
+            if extra and extra.get("type")!="Dot":
+                raise ValueError(f"Unsupported raid extra_info type: {extra.get('type')}")
+            self.battle.schedule_raid_damage(time,delay,target,float(row["damage"]),
+                                           ("physical" if row.get("type")=="physics" else row.get("type","magic")),
+                                           row["name"],extra or None)
+            self._extend(time+delay+(float(extra["duration"]) if extra else 0))
         return self
 
-    def add_healing_timeline(self, healing_df: pd.DataFrame):
-        # 遍历治疗数据
+    def add_healing_timeline(self,healing_df):
+        """Resolve skill IDs/aliases and schedule casts; explicit fields override kwargs."""
         for row in healing_df.to_dict("records"):
-            time = str_to_timestamp(row["time"])
-            # 根据用户和目标设置目标
-            row["target"] = self.member[
-                row["target"] if not pd.isna(row["target"]) else row["user"]
-            ]
-            # 获取用户的技能方法
-            skill_method = getattr(self.member[row["user"]], row["name"])
-            # 将事件推送到记录队列中
-            self.record_queue.push(time, skill_method(**row))
+            time=_time(row["time"])
+            source=str(row["user"])
+            target=row.get("target")
+            target=str(target) if _present(target) and target!="" else source
+            if source not in self.member or target not in self.member:
+                raise ValueError(f"Unknown actor in healing timeline: {source}, {target}")
+            skill=CATALOG.resolve(self.member[source].job,str(row["name"]))
+            params=_options(row.get("kwargs"))
+            params.update({key:row[key] for key in
+                           ("duration","hits","combo","success","critical")
+                           if _present(row.get(key))})
+            self.battle.schedule_action(time,source,skill,target,**params)
+            self._extend(time)
         return self
 
-    def run(self, step: float) -> tuple[Output, Evaluation]:
-        """运行模拟器，返回输出和评价结果"""
-        if not self.member or self.record_queue.empty():
-            return self.output, self.evaluation
+    def _observe(self,battle,event):
+        """Update evaluation and capture non-HP_CHANGED snapshots for the legacy report."""
+        self.evaluation.update(event,battle.now/1000)
+        if event.kind is not EventKind.HP_CHANGED:
+            self.output.add_snapshot(battle.now/1000,battle.actors,event,battle.dots)
 
-        # 初始化时间
-        time: float = -3
-        while True:
-            # 更新成员状态
-            self.__update_member_statuses(step, time)
-            # 检查记录队列
-            while time >= self.record_queue.next_record_time:
-                record = self.record_queue.pop()
-                if not record.prepared:
-                    # 准备记录
-                    self.record_queue.push(
-                        time + record.delay, self.__prepare_record(record)
-                    )
-                else:
-                    # 执行记录
-                    self.__execute_record(record, time)
-                    # 添加快照
-                    self.output.add_snapshot(time, self.member, record.eventList[0])
-
-                if self.record_queue.empty():
-                    # 如果队列为空，返回输出和评价结果
-                    return self.output, self.evaluation
-
-            # 增加时间
-            time += step
-
-    def __update_member_statuses(self, step: float, time: float):
-        """更新成员状态并返回所有状态产生的事件"""
-        # 使用列表解析将所有成员的更新结果合并为事件列表
-        updates: list[Event] = sum((m.update(step) for m in self.member.values()), [])
-        if updates:
-            # 如果有更新，则推送到记录队列中
-            self.record_queue.push(time, Record(updates, fromHot=True))
-
-    def __prepare_record(self, record: Record) -> Record:
-        """准备记录，将事件列表更新"""
-        record.prepared = True
-        newEventList: list[Event] = []
-        for event in record.eventList:
-            # 处理用户事件
-            event = event.user.as_event_user(event)
-            if event.target != allPlayer:
-                # 处理目标事件
-                newEventList.append(event.target.as_event_target(event))
-            else:
-                # 处理所有玩家的目标事件
-                for player in self.member.values():
-                    newEventList.append(player.as_event_target(event.copy(player)))
-        record.eventList = newEventList
-
-        return record
-
-    def __execute_record(self, record: Record, time: float) -> None:
-        """执行记录"""
-        self.evaluation.update(record, time)
-        for event in record.eventList:
-            # 处理准备好的事件
-            ret = event.target.deal_with_ready_event(event)
-            if ret is False:
-                # 如果事件失败，则发出警告
-                self.evaluation.warning_danger(event.target, time)
-            elif ret is not True:
-                # 如果有其他事件，则推送到记录队列
-                self.record_queue.push(time, Record([ret]))
+    def run(self,step=None,*,until=None):
+        """Run through until (seconds), or the last external endpoint; legacy step is ignored."""
+        end=self._end if until is None else until
+        if end is not None:
+            self.battle.run(end)
+        return self.output,self.evaluation
