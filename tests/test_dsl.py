@@ -1,5 +1,7 @@
 """Test definition-time contracts without importing or replacing the legacy engine."""
 import csv
+import subprocess
+import sys
 import unittest
 from dataclasses import FrozenInstanceError
 from types import SimpleNamespace
@@ -9,14 +11,22 @@ from src.config import (
     CONFIG_DIR, CRIT_MULTIPLIER, DEFAULT_HEAL_DELAY_MS, PET_COEFFICIENT,
     SHIELD_PRIORITY, SHIELD_OVERWRITE_PRIORITY,
 )
-from src.skills.dsl import (
-    SkillBook, action_filter, apply, barrier, heal, healed, hot, ms, on,
-    previous_heal_fraction, received, status, status_trigger,
-)
-from src.skills.model import EventKind, Kind, Snapshot, Target
+from src.skills.dsl import ms
+from src.skills.dsl.book import SkillBook
+from src.skills.dsl.effects import apply, barrier, heal, hot, previous_heal_fraction, status
+from src.skills.dsl.model import EventKind, Kind, Snapshot, Target
+from src.skills.dsl.triggers import action_filter, healed, on, received, status_trigger
 
 
 class DefinitionTests(unittest.TestCase):
+    def test_dsl_imports_without_either_engine(self):
+        subprocess.run([sys.executable, "-c", """
+import sys
+from src.skills.dsl import book, effects, model, triggers
+assert not any(name.startswith(('src.engine', 'src.models', 'src.Simulation', 'src.skills.registry'))
+               for name in sys.modules)
+"""], check=True)
+
     def test_skill_book_metadata(self):
         book = SkillBook("sch")
         effect = heal(300)

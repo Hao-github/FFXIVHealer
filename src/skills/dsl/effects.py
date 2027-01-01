@@ -1,15 +1,7 @@
-"""Definition-time builders for composable healing effects, triggers and formulas.
-The builders compile ordinary callables; Combat invokes them without a DSL interpreter."""
-import re
-from dataclasses import dataclass
-from functools import partial
-from src.config import DEFAULT_HEAL_DELAY_MS
-from .model import (ActionFilter, EventKind, Kind, Mitigation, Rule, SkillSpec,
-                    Snapshot, StatusSpec, Target, Trigger)
-
-def ms(seconds):
-    """Convert external seconds to integer milliseconds."""
-    return round(seconds * 1000)
+"""Healing/status effects and potency formulas, compiled to ordinary callables."""
+from . import ms
+from .model import EventKind, Mitigation, Snapshot, StatusSpec, Target
+from .triggers import hp_below, on, status_trigger
 
 def heal(value, target=Target.SELECTED, *, magic=None, tag=None):
     """Build a healing effect; value is potency or an Amount formula, magic overrides spell eligibility."""
@@ -29,48 +21,6 @@ def apply(spec, target=Target.SELECTED):
         for actor in ctx.targets(target):
             ctx.apply(spec, actor)
     return effect
-
-def on(trigger, *effects, cooldown=0, consume=0, once=False):
-    """Build a rule; cooldown is seconds, consume is stacks and once permits one execution."""
-    return Rule((trigger,) if isinstance(trigger, Trigger) else tuple(trigger),
-                effects, ms(cooldown), consume, once)
-
-def status_trigger(kind):
-    """Match an event addressed to this exact runtime status instance."""
-    return Trigger(kind, lambda inst, event: event.status_uid == inst.uid)
-
-def received(*, hp_loss=False, reserved=False):
-    """Match damage to the holder; hp_loss requires lost HP, reserved matches one-hit reservation."""
-    return Trigger(EventKind.DAMAGE_RECEIVED, lambda s,e: e.target is s.holder
-                   and e.hit and (not hp_loss or e.effective > 0)
-                   and (not reserved or e.attack_id is not None and s.reserved == e.attack_id))
-
-def action_filter(*, kind=None, ids=(), tags=()):
-    """Restrict a skill by category, stable IDs or required semantic tags."""
-    return ActionFilter(kind, frozenset(ids), frozenset(tags))
-
-def action(*, filter=None, hit=False, landed=False):
-    """Match the source's action; hit=True observes each hit, landed requires a hit."""
-    return Trigger(EventKind.ACTION_HIT if hit else EventKind.ACTION_RESOLVED,
-                   lambda s,e: e.actor is s.source and (not landed or e.hit)
-                   and (filter is None or filter.matches(e.skill)))
-
-def healed(*, filter=None, by_source=False, to_holder=False, direct=True):
-    """Match heals by the status source and/or to its holder; flags are optional restrictions."""
-    def condition(s,e):
-        return ((not direct or e.direct)
-                and (not by_source or e.actor is s.source)
-                and (not to_holder or e.target is s.holder)
-                and (filter is None or e.skill is not None and filter.matches(e.skill)))
-    return Trigger(EventKind.HEAL_RESOLVED, condition)
-
-def hp_below(threshold, *, inclusive=True):
-    """Match the holder's HP threshold on HP change or initial status application."""
-    def below(s,e):
-        ratio = (e.hp_after/e.max_hp if e.hp_after is not None else s.holder.hp/s.holder.max_hp)
-        return ratio <= threshold if inclusive else ratio < threshold
-    return (Trigger(EventKind.HP_CHANGED, lambda s,e: e.target is s.holder and below(s,e)),
-            Trigger(EventKind.APPLY, lambda s,e: e.status_uid == s.uid and below(s,e)))
 
 def remove(id=None, target=Target.HOLDER):
     """Discard matching statuses without running expiry/release effects."""
@@ -133,7 +83,6 @@ def barrier(id, value, duration, target=Target.SELECTED, *, rules=(), **kwargs):
     """Apply a shield; value is potency or formula and barrier_group controls replacement."""
     return apply(status(id, duration, barrier=value, rules=rules, **kwargs), target)
 
-# Formulas run only when needed; no special amount types in the engine.
 def per_stack(potency):
     """Amount formula that scales potency by current status stacks."""
     return lambda ctx,a: (potency*ctx.status.stacks, 0)
@@ -148,33 +97,3 @@ def previous_heal_fraction(fraction, critical_only=False):
         raw, critical = ctx.last_heals.get(a.id, (0, False))
         return 0, raw*fraction if critical or not critical_only else 0
     return value
-
-@dataclass(frozen=True, slots=True)
-class SkillBook:
-    """Job-bound declaration helpers; no mutable registry or runtime dispatch."""
-    job: str
-
-    def skill(self, name, category, *effects, key=None, aliases=(), tags=(), cost=None,
-              pet=False, heal_delay=DEFAULT_HEAL_DELAY_MS/1000):
-        """Build a job.key action; heal_delay is seconds, and key defaults to the English name."""
-        if key is None:
-            key = re.sub(r"[^a-z0-9]+", "_", name.lower().replace("'", "")).strip("_")
-        if not key:
-            raise ValueError("A nonempty skill key is required")
-        if heal_delay < 0:
-            raise ValueError("Healing delay cannot be negative")
-        return SkillSpec(f"{self.job}.{key}", self.job, name, category, effects,
-                         frozenset(tags), tuple(aliases), cost, pet, ms(heal_delay))
-
-    def ability(self, name, *effects, **kwargs):
-        """Declare a job-bound ability."""
-        return self.skill(name, Kind.ABILITY, *effects, **kwargs)
-
-    def spell(self, name, *effects, single=False, cost="gcd", tags=(), **kwargs):
-        """Declare a healing spell; single tags single-target heals and cost labels GCD expense."""
-        tags = ("healing_spell", *(("single_heal_spell",) if single else ()), *tags)
-        return self.skill(name, Kind.SPELL, *effects, cost=cost, tags=tags, **kwargs)
-
-    def handler(self, name, category=Kind.ABILITY, **kwargs):
-        """Decorator factory that turns a local effect function into a SkillSpec."""
-        return partial(self.skill, name, category, **kwargs)
