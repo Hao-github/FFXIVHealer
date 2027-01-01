@@ -1,0 +1,19 @@
+# TODO
+
+## Simulation and timeline input
+
+- Replace the legacy DataFrame/Excel-specific Simulation interface with a clear input contract.
+- Validate and normalize the whole incoming timeline before invoking Battle. pandas or another
+  tabular validation approach may be used for batch checks and corrections. Validate actor IDs,
+  canonical skill IDs, target selection, parameters, actual skill replacements and relevant
+  action prerequisites; stateful legality checks require timeline order and cannot all be
+  expressed as independent row checks.
+- Preserve distinct spell, weaponskill and ability kinds; normalize recognized offensive inputs
+  to GCD hit counts where appropriate. Do not model outgoing damage or damage-based lifesteal.
+- Choose one explicit encounter horizon; remove the legacy fixed-step argument and redundant
+  compatibility adapters during the redesign. No existing external consumer requires compatibility.
+- Keep Battle focused on exact healing/mitigation settlement of validated, resolved actions.
+  Maintain both full reporting and lightweight HP preview; do not create a second engine.
+
+Database/API and the interactive timeline are later work. Existing skill-mechanism regression
+and preview/full consistency tests should remain the baseline.

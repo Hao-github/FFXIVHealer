@@ -57,7 +57,7 @@ WHM = (
     whm.ability("Divine Caress",
         barrier("divine_caress",400,10,PARTY, rules=(
             on((expire(),broken()),hot("divine_aura",200,15,HOLDER),once=True),)),
-        remove("divine_grace",SELF), requires="divine_grace"),
+        remove("divine_grace",SELF)),
 )
 
 # Scholar. A shield is computed from the uncapped healing amount, not effective HP.
@@ -89,35 +89,24 @@ def fey_union(ctx):
 
 cancel_union = remove("fey_union",PARTY)
 
-def energy_drain(ctx):
-    """Recover from actual outgoing damage using an explicitly configured fraction."""
-    damage = ctx.params.get("damage")
-    fraction = ctx.battle.lifesteal_fractions.get(ctx.skill.id)
-    if damage is None or fraction is None:
-        ctx.diagnostic("requires outgoing damage and a configured lifesteal fraction")
-    else:
-        ctx.fixed(damage*fraction,ctx.source)
-
 def fairy(name, *effects, **kwargs):
-    """Declare a pet ability, cancel Fey Union and require the fairy to be available."""
-    return sch.ability(name,cancel_union,*effects,pet=True,forbids=("dissipation",),**kwargs)
+    """Declare a pet ability and cancel Fey Union."""
+    return sch.ability(name,cancel_union,*effects,pet=True,**kwargs)
 
 SCH = (
     sch.spell("Physick",heal(450),single=True),
     sch.spell("Adloquium",heal(300),
         shield_after("galvanize",1.8,group="gcd_healing_barrier"),
-        shield_after("catalyze",1.8,critical_only=True),single=True,
-        transforms=(("seraphism_active","sch.manifestation"),)),
+        shield_after("catalyze",1.8,critical_only=True),single=True),
     sch.spell("Succor",heal(200,PARTY),
           shield_after("galvanize",1.6,PARTY,group="gcd_healing_barrier")),
     sch.spell("Concitation",heal(200,PARTY),
-        shield_after("galvanize",1.8,PARTY,group="gcd_healing_barrier"),
-        transforms=(("seraphism_active","sch.accession"),)),
+        shield_after("galvanize",1.8,PARTY,group="gcd_healing_barrier")),
     sch.spell("Manifestation",heal(360),
           shield_after("galvanize",1.8,group="gcd_healing_barrier"),
-          shield_after("catalyze",1.8,critical_only=True),single=True,requires="seraphism_active"),
+          shield_after("catalyze",1.8,critical_only=True),single=True),
     sch.spell("Accession",heal(240,PARTY),
-          shield_after("galvanize",1.8,PARTY,group="gcd_healing_barrier"),requires="seraphism_active"),
+          shield_after("galvanize",1.8,PARTY,group="gcd_healing_barrier")),
     sch.ability("Lustrate",heal(600),cost="ether"),
     sch.ability("Indomitability",heal(400,PARTY),cost="ether"),
     sch.ability("Excogitation",delayed("excogitation",800,45,threshold=.5),cost="ether"),
@@ -128,12 +117,12 @@ SCH = (
         CastModifier(ET_ACTIONS,convert_barrier=True),stacks=1)),
     sch.ability("Deployment Tactics",spread_galvanize),
     sch.ability("Dissipation",cancel_union,buff("dissipation",30,
-        outgoing(1.2,action=action_filter(kind=SPELL))), forbids=("seraphism_active",)),
+        outgoing(1.2,action=action_filter(kind=SPELL)))),
     sch.ability("Protraction",buff("protraction",10,incoming(1.1),
         target=SELECTED,max_hp_ratio=.1)),
     sch.ability("Expedient",mit("expedient",20,.9,PARTY)),
     sch.ability("Seraphism",apply(status("seraphism_active",20),SELF),
-        hot("seraphism",100,20,PARTY), forbids=("dissipation",)),
+        hot("seraphism",100,20,PARTY)),
     fairy("Whispering Dawn",hot("whispering_dawn",80,21,PARTY)),
     fairy("Angel's Whisper",hot("whispering_dawn",80,21,PARTY)),
     fairy("Fey Illumination",buff("fey_illumination",20,
@@ -142,11 +131,10 @@ SCH = (
         outgoing(1.1,action=action_filter(kind=SPELL)),mitigation(.95,"magic"),target=PARTY)),
     fairy("Fey Blessing",heal(320,PARTY)),
     fairy("Consolation",heal(250,PARTY),shield_after("consolation",1,PARTY)),
-    sch.skill("Embrace",SPELL,heal(180,magic=False),pet=True,forbids=("dissipation",)),
+    sch.skill("Embrace",SPELL,heal(180,magic=False),pet=True),
     sch.skill("Seraphic Veil",SPELL,heal(180,magic=False),
-          shield_after("seraphic_veil",1),pet=True,forbids=("dissipation",)),
-    sch.ability("Aetherpact",fey_union,pet=True,aliases=("Fey Union",),forbids=("dissipation",)),
-    sch.ability("Energy Drain",energy_drain,tags=("attack",),cost="ether"),
+          shield_after("seraphic_veil",1),pet=True),
+    sch.ability("Aetherpact",fey_union,pet=True,aliases=("Fey Union",)),
 )
 
 # Astrologian
@@ -242,7 +230,7 @@ AST = (
     ast.ability("The Bole",mit("the_bole",15,.9,SELECTED)),
     ast.ability("Lady of Crowns",heal(400,PARTY)),
     ast.ability("Sun Sign",mit("sun_sign",15,.9,PARTY),
-        remove("suntouched",SELF),requires="suntouched"),
+        remove("suntouched",SELF)),
 )
 
 # Sage
@@ -259,25 +247,22 @@ KARDIA = status("kardia",None,rules=(
     on(action(filter=action_filter(kind=SPELL,tags=("attack","gcd")),landed=True),
        heal(170,Linked("kardia"),magic=False,tag="kardia_heal")),))
 
-EUKRASIA_ATTACKS = ("Dosis", "Dosis II", "Dosis III", "Dyskrasia", "Dyskrasia II",
-    "Eukrasian Dosis", "Eukrasian Dosis II", "Eukrasian Dosis III", "Eukrasian Dyskrasia")
-OTHER_SAGE_ATTACKS = ("Phlegma", "Phlegma II", "Phlegma III", "Toxikon", "Toxikon II")
+SAGE_ATTACKS = ("Dosis", "Dosis II", "Dosis III", "Dyskrasia", "Dyskrasia II",
+    "Eukrasian Dosis", "Eukrasian Dosis II", "Eukrasian Dosis III", "Eukrasian Dyskrasia",
+    "Phlegma", "Phlegma II", "Phlegma III", "Toxikon", "Toxikon II")
 
 SGE = (
-    sge.skill("Eukrasia",SPELL,apply(status("eukrasia",None),SELF)),
-    sge.spell("Diagnosis",heal(450),single=True,aliases=("Dignosis",),
-        transforms=(("eukrasia","sge.eukrasian_diagnosis"),)),
-    sge.spell("Prognosis",heal(300,PARTY),
-        transforms=(("eukrasia","sge.eukrasian_prognosis_ii"),)),
+    sge.spell("Diagnosis",heal(450),single=True,aliases=("Dignosis",)),
+    sge.spell("Prognosis",heal(300,PARTY)),
     sge.spell("Eukrasian Diagnosis",heal(300),
         shield_after("eukrasian_diagnosis",1.8,group="gcd_healing_barrier"),
-        shield_after("differential_diagnosis",1.8,critical_only=True),remove("eukrasia",SELF),single=True,
+        shield_after("differential_diagnosis",1.8,critical_only=True),single=True,
         aliases=("EkurasianDignosis",)),
     sge.spell("Eukrasian Prognosis",heal(100,PARTY),
-        shield_after("eukrasian_prognosis",3.2,PARTY,group="gcd_healing_barrier"),remove("eukrasia",SELF),
+        shield_after("eukrasian_prognosis",3.2,PARTY,group="gcd_healing_barrier"),
         aliases=("EkurasianPrognosis",)),
     sge.spell("Eukrasian Prognosis II",heal(100,PARTY),
-        shield_after("eukrasian_prognosis",3.6,PARTY,group="gcd_healing_barrier"),remove("eukrasia",SELF)),
+        shield_after("eukrasian_prognosis",3.6,PARTY,group="gcd_healing_barrier")),
     sge.spell("Pneuma",heal(600,PARTY),tags=("attack","gcd")),
     sge.ability("Kardia",bind_link("kardia"),apply(KARDIA,SELF)),
     sge.ability("Soteria",buff("soteria",15,
@@ -302,10 +287,7 @@ SGE = (
     sge.ability("Philosophia",apply(status("philosophia",20,
         modifiers=(outgoing(1.2,action=action_filter(kind=SPELL)),),
         rules=(on(action(filter=action_filter(kind=SPELL)),heal(150,PARTY,magic=False)),)),SELF)),
-    sge.skill("Attack GCD",SPELL,remove("eukrasia",SELF),
-          tags=("attack",),aliases=("GCD",*EUKRASIA_ATTACKS)),
-    sge.skill("Other Attack GCD",SPELL,
-          tags=("attack",),aliases=OTHER_SAGE_ATTACKS),
+    sge.skill("Attack GCD",SPELL,tags=("attack",),aliases=("GCD",*SAGE_ATTACKS)),
 )
 
 SKILLS = WHM + SCH + AST + SGE + tuple(

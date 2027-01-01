@@ -20,14 +20,11 @@ class Target(Enum):
     SELECTED = auto()
     HOLDER = auto()
     PARTY = auto()
-    EVENT_TARGET = auto()
 
 @dataclass(frozen=True, slots=True)
 class Linked:
     """Select an actor by a named link stored on the source."""
     key: str
-
-type Selector = Target | Linked
 
 class Snapshot(Enum):
     """Choose live modifiers, source snapshot, or source and target snapshots."""
@@ -126,7 +123,6 @@ class StatusSpec:
     barrier: Amount | None = None
     barrier_group: str | None = None  # Competing shields use replacement rules.
     snapshot: Snapshot = Snapshot.LIVE
-    snapshot_magic: bool | None = None
     max_hp_ratio: float = 0  # .2 means +20% max HP.
     hp_floor: int = 0  # Minimum HP while taking damage (e.g. invulnerability).
     exclusive_group: str | None = None  # Replace other statuses in this group.
@@ -136,7 +132,7 @@ class StatusSpec:
 
 @dataclass(frozen=True, slots=True)
 class SkillSpec:
-    """Reusable action definition; stable ID, ordered effects, state gates and reaction delay."""
+    """Reusable action definition; stable ID, ordered effects, reaction delay."""
     id: str
     job: str
     name: str
@@ -146,7 +142,4 @@ class SkillSpec:
     aliases: tuple[str, ...] = ()
     cost: str | None = None  # Evaluation label, not a resource check.
     pet: bool = False
-    requires: str | None = None
-    forbids: tuple[str, ...] = ()
-    transforms: tuple[tuple[str, str | SkillSpec], ...] = ()  # (required status, replacement)
     heal_delay_ms: int = 600  # Triggered direct healing landing delay.

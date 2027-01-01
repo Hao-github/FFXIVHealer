@@ -12,6 +12,7 @@ optimizer or a complete game simulator. Python 3.13 is the target runtime.
 | [Skill DSL](skills.md) | How to read, add or update a job's skills |
 | [Settlement and scope](mechanics.md) | Game assumptions, event ordering, snapshots and known approximations |
 | [Usage and verification](usage.md) | Timeline input, output, interactive HP preview and tests |
+| [TODO](TODO.md) | Planned input validation and adapter redesign |
 
 ## Source map
 
@@ -22,7 +23,7 @@ optimizer or a complete game simulator. Python 3.13 is the target runtime.
 | [`src/skills/healers.py`](../src/skills/healers.py) | WHM, SCH, AST and SGE declarations and exceptional mechanics |
 | [`src/skills/tanks.py`](../src/skills/tanks.py) | Four tank jobs and shared defensive actions |
 | [`src/skills/dps.py`](../src/skills/dps.py) | DPS healing, mitigation and related actions |
-| [`src/skills/registry.py`](../src/skills/registry.py) | Job defaults, IDs, aliases, transformations and catalog lookups |
+| [`src/skills/registry.py`](../src/skills/registry.py) | Job defaults, IDs, aliases and catalog lookups |
 | [`src/engine/combat.py`](../src/engine/combat.py) | Mutable actors/statuses, effect context, event queue and settlement |
 | [`src/Simulation.py`](../src/Simulation.py) | DataFrame adapter, scheduling and report collection |
 | [`src/report/Output.py`](../src/report/Output.py) | Visible status and HP snapshots, legacy chart |

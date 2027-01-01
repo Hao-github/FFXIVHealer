@@ -30,7 +30,7 @@ def _options(value):
 
 class Simulation:
     """Bridge legacy player, raid and skill tables to a single Battle."""
-    def __init__(self,player_df,*,seed=None,tick_phase=None,lifesteal_fractions=None):
+    def __init__(self,player_df,*,seed=None,tick_phase=None):
         """Build actors with job defense defaults; seed/tick_phase control reproducibility."""
         actors=[]
         for row in player_df.to_dict("records"):
@@ -41,7 +41,7 @@ class Simulation:
         self.output=Output()
         self.evaluation=Evaluation()
         self.battle=Battle(actors,seed=seed,tick_phase=tick_phase,
-                           observer=self._observe,lifesteal_fractions=lifesteal_fractions,
+                           observer=self._observe,
                            natural_regen=True)
         self.member=self.battle.actors
         self._end=None
@@ -83,7 +83,7 @@ class Simulation:
             skill=CATALOG.resolve(self.member[source].job,str(row["name"]))
             params=_options(row.get("kwargs"))
             params.update({key:row[key] for key in
-                           ("duration","damage","hits","combo","success","critical","damage_type")
+                           ("duration","hits","combo","success","critical")
                            if _present(row.get(key))})
             self.battle.schedule_action(time,source,skill,target,**params)
             self._extend(time)

@@ -51,18 +51,16 @@ independent 15-second shield lifetimes after each refill.
   No full offensive catalog, Bloodbath, resurrection, healing LB3, full DPS
   rotation, global cooldown/resource enforcement, position or automatic fairy AI.
   Non-resurrection limit breaks can be input explicitly; gauge is not modeled.
-- Timeline inputs are resolved actions; explicitly named Eukrasian spells can
-  be recorded without the Eukrasia preparation action for backward compatibility.
-  When preparation is recorded, ordinary Diagnosis/Prognosis are transformed.
-  Seraphism's enhanced heals and Divine Grace/Suntouched/Tempera Coat followups
-  are state-gated. Recast and charges remain out of scope.
+- Timeline inputs must be resolved, valid actions. Record Eukrasian Diagnosis,
+  Manifestation and state-dependent followups by their actual names. Skill
+  legality and action transformations belong in a future input-validation stage,
+  not Combat. Recast and charges remain out of scope.
 - Range is assumed satisfied. Collective Unconscious and Improvisation use a
   supplied realized/planned channel duration, refresh their aura periodically,
   and cancel on other recorded actions. Movement requires explicit timeline
   input; no positional simulation. Fairy channel duration is supplied externally.
-- Life Surge uses the actual first landed hit and a default 10% coefficient
-  (The Balance DRG skills guide); Energy Drain requires actual damage and a
-  configured coefficient. Bloodbath is intentionally excluded.
+- Damage-based lifesteal from Life Surge, Energy Drain and Bloodbath is excluded.
+  GCD hit counts remain available for healing triggers.
 - No claim is made that all game snapshot timing, shield priority, damage
   transfer (Cover), physical block/parry, per-attack trigger eligibility or
   crit/rounding are fully reproduced. Shield replacement currently uses the

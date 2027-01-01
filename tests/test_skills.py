@@ -59,12 +59,7 @@ class RegistryTests(unittest.TestCase):
                 continue
             with self.subTest(skill=spec.id):
                 b=Battle(actors(spec.job),tick_phase=.5)
-                prerequisites = {"divine_grace":"Temperance", "suntouched":"Neutral Sect",
-                    "seraphism_active":"Seraphism", "rising_rhythm":"Improvisation",
-                    "tempera_coat":"Tempera Coat"}
-                if spec.requires:
-                    cast(b,0,prerequisites[spec.requires],duration=6)
-                cast(b,1,spec.id,duration=6,damage=1000)
+                cast(b,1,spec.id,duration=6)
                 b.run(22)
                 self.assertTrue(any(e.kind is EventKind.ACTION_RESOLVED and e.skill.id == spec.id
                                     for _,e in b.events))
@@ -362,18 +357,10 @@ class RuleTests(unittest.TestCase):
         b.run(2)
         self.assertEqual(b.actors["target"].hp,95000)
 
-    def test_life_surge_requires_actual_outgoing_damage(self):
-        b=Battle(actors("drg"),tick_phase=.5)
-        cast(b,0,"Life Surge","caster")
-        cast(b,1,"GCD","caster",damage=10000)
-        b.run(2)
-        self.assertEqual(heals(b,target="caster"),[(1600,1000,"drg.life_surge")])
-        b=Battle(actors("drg"),tick_phase=.5)
-        cast(b,0,"Life Surge","caster")
-        cast(b,1,"GCD","caster")
-        b.run(2)
-        self.assertTrue(b.diagnostics)
-        self.assertFalse(heals(b,target="caster"))
+    def test_damage_based_lifesteal_is_out_of_scope(self):
+        for job,name in (("drg","Life Surge"),("sch","Energy Drain")):
+            with self.assertRaises(ValueError):
+                CATALOG.resolve(job,name)
 
     def test_raid_damage_batch_is_order_independent(self):
         for reverse in (False,True):
@@ -451,34 +438,26 @@ class RuleTests(unittest.TestCase):
         b.run(16)
         self.assertEqual(a.max_hp,100000)
 
-    def test_followup_requires_and_consumes_its_status(self):
+    def test_followup_consumes_visible_status(self):
         b=Battle(actors("whm"),tick_phase=.5)
-        cast(b,0,"Divine Caress","caster")
         cast(b,1,"Temperance","caster")
         cast(b,2,"Divine Caress","caster")
-        cast(b,3,"Divine Caress","caster")
-        b.run(3)
-        self.assertEqual(sum(e.skill.id=="whm.divine_caress" for _,e in b.events
-                             if e.kind is EventKind.ACTION_RESOLVED),1)
-        self.assertIn("whm.divine_caress: action prerequisites not met",b.diagnostics)
+        b.run(2)
+        self.assertNotIn(("divine_grace","caster"),b.actors["caster"].statuses)
+        self.assertIn(("divine_caress","caster"),b.actors["target"].statuses)
 
-    def test_seraphism_transforms_and_dissipation_blocks_pet(self):
+    def test_seraphism_uses_resolved_action_names(self):
         b=Battle(actors("sch"),tick_phase=.5)
-        cast(b,0,"Manifestation")
         cast(b,1,"Seraphism","caster")
-        cast(b,2,"Adloquium")
-        cast(b,3,"Dissipation","caster")
-        cast(b,22,"Dissipation","caster")
-        cast(b,23,"Embrace")
-        b.run(23)
+        cast(b,2,"Manifestation")
+        cast(b,3,"Accession")
+        b.run(3)
         actions=[e.skill.id for _,e in b.events if e.kind is EventKind.ACTION_RESOLVED]
-        self.assertEqual(actions,["sch.seraphism","sch.manifestation","sch.dissipation"])
-        self.assertIn("sch.embrace: action prerequisites not met",b.diagnostics)
+        self.assertEqual(actions,["sch.seraphism","sch.manifestation","sch.accession"])
 
-    def test_eukrasia_transforms_action(self):
+    def test_eukrasian_spells_are_explicit_actions(self):
         b=Battle(actors("sge"),tick_phase=.5)
-        cast(b,0,"Eukrasia","caster")
-        cast(b,1,"Diagnosis")
+        cast(b,1,"Eukrasian Diagnosis")
         cast(b,2,"Diagnosis")
         b.run(2)
         self.assertEqual([x[2] for x in heals(b,target="target")],
@@ -545,15 +524,16 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(target.hp,target.max_hp)
         self.assertNotIn(("haima","caster"),target.statuses)
 
-    def test_eukrasia_ignores_phlegma_and_toxikon(self):
+    def test_sage_offensive_aliases_share_only_hit_behavior(self):
+        gcd=CATALOG.resolve("sge","GCD")
+        for name in ("Dosis","Dyskrasia II","Phlegma III","Toxikon II"):
+            self.assertIs(CATALOG.resolve("sge",name),gcd)
         b=Battle(actors("sge"),tick_phase=.5)
-        cast(b,0,"Eukrasia","caster")
-        cast(b,1,"Phlegma III","caster")
-        cast(b,2,"Toxikon II","caster")
-        cast(b,3,"Diagnosis")
+        cast(b,0,"Kardia")
+        cast(b,1,"Phlegma III","caster",hits=3)
+        cast(b,2,"Toxikon II","caster",hits=0)
         b.run(3)
-        self.assertEqual(heals(b,target="target"),[(3000,3000,"sge.eukrasian_diagnosis")])
-        self.assertNotIn(("eukrasia","caster"),b.actors["caster"].statuses)
+        self.assertEqual(heals(b,target="target"),[(1600,1700,"sge.kardia")])
 
     def test_physis_and_philosophia_accepted_approximations(self):
         b=Battle(actors("sge"),tick_phase=.5)
@@ -598,9 +578,6 @@ class PreviewTests(unittest.TestCase):
                 b.dots,b.diagnostics,b.regen_phases,b.tick_phase,
             )
 
-        prerequisites = {"divine_grace":"Temperance","suntouched":"Neutral Sect",
-                         "seraphism_active":"Seraphism","rising_rhythm":"Improvisation",
-                         "tempera_coat":"Tempera Coat"}
         for spec in CATALOG.by_id.values():
             with self.subTest(skill=spec.id):
                 points = []
@@ -609,9 +586,7 @@ class PreviewTests(unittest.TestCase):
                                  record_events=False,observe_kinds=(EventKind.HP_CHANGED,),
                                  observer=lambda b,e: points.append(hp_event(b.now,e)))
                 for b in (full,preview):
-                    if spec.requires:
-                        cast(b,-2,prerequisites[spec.requires],"caster",duration=6)
-                    cast(b,1,spec.id,duration=6,damage=1000,hits=3)
+                    cast(b,1,spec.id,duration=6,hits=3)
                     b.schedule_damage(2,None,12000)
                     b.schedule_raid_damage(3,2,None,25000,
                                            dot={"duration":9,"value":2500,"name":"bleed"})

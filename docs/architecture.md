@@ -42,8 +42,7 @@ flowchart TB
 - **Model:** immutable definitions; never stores current HP, status stacks or time.
 - **DSL:** constructs callables once when definitions are imported; no runtime
   parser, reflection, or job-specific dispatcher.
-- **Catalog:** indexes stable IDs and aliases; resolves skill transformations
-  once at initialization. Skill execution is independent of the catalog.
+- **Catalog:** indexes stable IDs and aliases; consumes already resolved actions. Skill execution is independent of the catalog.
 - **Combat:** sole owner of battle state and settlement; no input tables or charts.
 - **Simulation:** translates legacy DataFrame inputs into battle events. It makes
   no decisions about individual skills.

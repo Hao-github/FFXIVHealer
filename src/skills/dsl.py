@@ -4,9 +4,7 @@ import re
 from functools import partial
 from .model import *
 
-SELF, SELECTED, HOLDER, PARTY, EVENT_TARGET = (
-    Target.SELF, Target.SELECTED, Target.HOLDER, Target.PARTY, Target.EVENT_TARGET
-)
+SELF, SELECTED, HOLDER, PARTY = Target.SELF, Target.SELECTED, Target.HOLDER, Target.PARTY
 SPELL, ABILITY, WEAPONSKILL = Kind.SPELL, Kind.ABILITY, Kind.WEAPONSKILL
 
 def ms(seconds):
@@ -47,12 +45,11 @@ expire = partial(local, EventKind.EXPIRE)
 release = partial(local, EventKind.RELEASE)
 broken = partial(local, EventKind.SHIELD_BROKEN)
 
-def received(*, damage_type=None, hp_loss=False, reserved=False):
+def received(*, hp_loss=False, reserved=False):
     """Match damage to the holder; hp_loss requires lost HP, reserved matches one-hit reservation."""
     return Trigger(EventKind.DAMAGE_RECEIVED, lambda s,e: e.target is s.holder
                    and e.hit and (not hp_loss or e.effective > 0)
-                   and (not reserved or e.attack_id is not None and s.reserved == e.attack_id)
-                   and (damage_type is None or damage_type == e.damage_type))
+                   and (not reserved or e.attack_id is not None and s.reserved == e.attack_id))
 
 def action_filter(*, kind=None, ids=(), tags=()):
     """Restrict a skill by category, stable IDs or required semantic tags."""
@@ -81,10 +78,10 @@ def hp_below(threshold, *, inclusive=True):
     return (Trigger(EventKind.HP_CHANGED, lambda s,e: e.target is s.holder and below(s,e)),
             Trigger(EventKind.APPLY, lambda s,e: e.status_uid == s.uid and below(s,e)))
 
-def remove(id=None, target=HOLDER, *, own=True):
+def remove(id=None, target=HOLDER):
     """Discard matching statuses without running expiry/release effects."""
     def effect(ctx):
-        for inst in ctx.statuses(id, target, own=own):
+        for inst in ctx.statuses(id, target):
             ctx.discard(inst)
     return effect
 
@@ -114,12 +111,10 @@ def mit(id, duration, multiplier, target=SELF, *, damage_type=None, **kwargs):
     """Apply mitigation; multiplier is the fraction of incoming damage remaining."""
     return buff(id, duration, mitigation(multiplier, damage_type), target=target, **kwargs)
 
-def hot(id, potency, duration, target=SELECTED, *, snapshot=Snapshot.BOTH,
-        magic=None, modifiers=(), **kwargs):
-    """Periodic recovery on the shared HoT/DoT phase with the selected snapshot policy."""
-    return apply(status(id, duration, rules=(on(tick(), heal(potency, HOLDER,
-                         magic=magic)),),
-                        modifiers=modifiers, snapshot=snapshot, snapshot_magic=magic,
+def hot(id, potency, duration, target=SELECTED, *, modifiers=(), **kwargs):
+    """Periodic recovery on the shared HoT/DoT phase with source and target snapshots."""
+    return apply(status(id, duration, rules=(on(tick(), heal(potency, HOLDER)),),
+                        modifiers=modifiers, snapshot=Snapshot.BOTH,
                         **kwargs), target)
 
 def ground_hot(id, potency, duration, modifier):
@@ -136,21 +131,20 @@ def ground_hot(id, potency, duration, modifier):
         ctx.execute(*initial)
     return effect
 
-def channel_hot(id, potency, duration, target=SELECTED, *, interval=3):
+def channel_hot(id, potency, duration, target=SELECTED):
     """Periodic healing on a cast-relative channel interval rather than global ticks."""
-    return apply(status(id, duration, interval_ms=ms(interval),
+    return apply(status(id, duration, interval_ms=3000,
                         rules=(on(channel_tick(), heal(potency, HOLDER)),)), target)
 
-def delayed(id, potency, duration, target=SELECTED, *, threshold=None, inclusive=True,
-            effects=()):
+def delayed(id, potency, duration, target=SELECTED, *, threshold=None, inclusive=True):
     """Heal on expiry or an optional HP threshold, then consume the status."""
     triggers = (expire(),) + (() if threshold is None else hp_below(
         threshold, inclusive=inclusive))
     return apply(status(id, duration, rules=(on(triggers, heal(potency, HOLDER),
-                         *effects, remove(), once=True),), snapshot=Snapshot.BOTH), target)
+                         remove(), once=True),), snapshot=Snapshot.BOTH), target)
 
 def barrier(id, value, duration, target=SELECTED, *, rules=(), **kwargs):
-    """Apply a shield; value is potency or formula and group controls replacement."""
+    """Apply a shield; value is potency or formula and barrier_group controls replacement."""
     return apply(status(id, duration, barrier=value, rules=rules, **kwargs), target)
 
 def stacked_barrier(id, potency, final_potency, duration, target=SELECTED):
@@ -183,9 +177,9 @@ def hp_scaled(minimum, maximum, threshold):
     return lambda ctx,a: (minimum+(maximum-minimum)*min(1,max(0,
                             (1-a.hp/a.max_hp)/(1-threshold))), 0)
 
-def event_fraction(fraction, *, effective=False):
-    """Use a fraction of the triggering amount or effective HP change as fixed HP."""
-    return lambda ctx,a: (0, (ctx.event.effective if effective else ctx.event.amount or 0)*fraction)
+def event_fraction(fraction):
+    """Use a fraction of the triggering amount as fixed HP."""
+    return lambda ctx,a: (0, (ctx.event.amount or 0)*fraction)
 
 def max_hp_fraction(fraction, *, source=False):
     """Use a fraction of source or target maximum HP as fixed HP."""
@@ -199,18 +193,14 @@ def previous_heal_fraction(fraction, critical_only=False):
     return value
 
 def skill(job, key, name, category, *effects, aliases=(), tags=(), cost=None,
-          pet=False, requires=None, forbids=(), transforms=(), heal_delay=.6):
+          pet=False, heal_delay=.6):
     """Build a stable job.key action; heal_delay is seconds for triggered direct recovery."""
     if heal_delay < 0:
         raise ValueError("Healing delay cannot be negative")
     if "attack" in tags and category is not ABILITY:
         tags = (*tags,"gcd")
     return SkillSpec(f"{job}.{key}", job, name, category, effects, frozenset(tags),
-                     tuple(aliases), cost, pet, requires, tuple(forbids), tuple(transforms), ms(heal_delay))
-
-def ability(job, key, name, *effects, **kwargs):
-    """Convenience builder for an ability with an explicit stable key."""
-    return skill(job, key, name, ABILITY, *effects, **kwargs)
+                     tuple(aliases), cost, pet, ms(heal_delay))
 
 @dataclass(frozen=True, slots=True)
 class SkillBook:

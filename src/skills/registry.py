@@ -1,6 +1,6 @@
-"""Read-only job and skill catalog; indexes stable IDs, aliases and state transformations.
+"""Read-only job and skill catalog; indexes stable IDs, aliases.
 Upper layers resolve definitions here rather than encoding job-specific behavior."""
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import lru_cache
 from types import MappingProxyType
 import re
@@ -57,7 +57,7 @@ _JOB_LOOKUP=MappingProxyType({**{normalize(key):j for j in JOBS for key in (j.id
 class Catalog:
     """Immutable lookup tables for job identity, skill IDs, aliases and generic GCDs."""
     def __init__(self):
-        """Validate definitions and pre-resolve same-job state transformations."""
+        """Validate definitions and build skill lookups."""
         entries = {}
         aliases = {}
         for entry in HEALER_SKILLS + TANK_SKILLS + DPS_SKILLS:
@@ -69,21 +69,12 @@ class Catalog:
                 if key in aliases and aliases[key]!=entry.id:
                     raise ValueError(f"Duplicate alias: {entry.job}/{name}")
                 aliases[key]=entry.id
-        for id, entry in tuple(entries.items()):
-            if entry.transforms:
-                replacements = tuple((prerequisite, entries[replacement])
-                                     for prerequisite, replacement in entry.transforms)
-                if any(s.job != entry.job or s.transforms for _, s in replacements):
-                    raise ValueError(f"Invalid replacement for {id}")
-                entries[id] = replace(entry, transforms=replacements)
         # Generic offensive GCDs are event inputs, not a full job-action catalog.
         self._gcd = {j.id: skill(j.id,"attack_gcd","Attack GCD",
                              Kind.SPELL if j.role in ("healer","caster") else Kind.WEAPONSKILL,
                              tags=("attack",)) for j in JOBS}
         self.by_id=MappingProxyType(entries)
         self._aliases=MappingProxyType(aliases)
-        self._by_job=MappingProxyType({j.id:tuple(s for s in entries.values() if s.job==j.id)
-                                      for j in JOBS})
 
     def job(self,name):
         """Resolve a job ID or legacy name; reject unknown jobs."""
@@ -109,7 +100,8 @@ class Catalog:
 
     def skills_for(self,job,*,modeled_only=False):
         """List registered actions; modeled_only excludes entries without effects."""
-        skills=self._by_job[self.job(job).id]
+        job_id=self.job(job).id
+        skills=tuple(s for s in self.by_id.values() if s.job==job_id)
         return tuple(s for s in skills if s.effects) if modeled_only else skills
 
 CATALOG=Catalog()

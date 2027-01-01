@@ -31,10 +31,8 @@ The simulator targets Python 3.13.
 No complete damage-action metadata table is maintained. Resolve named healing
 actions with `CATALOG.resolve(job, name)`. For an offensive GCD, use
 `CATALOG.resolve(job, "GCD")` (or the timeline name "GCD"). The job's attack
-category is derived by the catalog; Sage's named relevant attacks are aliases
-of two GCD inputs: Dosis/Dyskrasia (consume Eukrasia) and Phlegma/Toxikon
-(preserve it). The generic Sage GCD follows Dosis behavior. Set `hits=0`, a nonnegative hit count, or a list of actual
-outgoing damage amounts. One landed hit is the default; named healing spells
+category is derived by the catalog; Sage's relevant offensive names are aliases
+of a single GCD input. Set `hits` to a nonnegative integer; one landed hit is the default; named healing spells
 are not treated as offensive GCDs. Each successful weapon hit triggers
 Bloodwhetting; Kardia triggers once per successful offensive spell GCD, not
 per enemy. A generic GCD deliberately does not validate a rotation.
@@ -78,6 +76,6 @@ statuses one slot per holder regardless of caster.
 4. Add a regression test for timing, HP, shield or status behavior affected
    by the change. Run the complete suite.
 
-Prerequisites, forbidden states and transformations are declarative fields
-of SkillSpec. The registry explicitly catalogs the definitions rather than
-discovering Python function names.
+Input must name the action actually executed. For example, use Eukrasian Diagnosis
+or Manifestation directly rather than asking Combat to convert an earlier action.
+The registry explicitly catalogs definitions rather than discovering Python function names.

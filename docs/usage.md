@@ -41,9 +41,10 @@ damage multipliers.
 `extra_info` is a JSON object or dict, e.g.
 `{"type":"Dot","name":"bleed","duration":9,"value":2500}`.
 DoT value is per tick, with mitigation snapshotted at preparation.
-`kwargs` is a JSON object or dict; explicit nonempty `duration`, `damage`,
-`hits`, `combo`, `success`, `critical`, `damage_type` columns override it.
-These describe the realized cast, not a rotation to be validated.
+`kwargs` is a JSON object or dict; explicit nonempty `duration`, `hits`,
+`combo`, `success`, `critical` columns override it. `hits` is a nonnegative
+integer, not a list of damage amounts. These describe the realized cast.
+The input must already be valid and use the actual resolved skill IDs or names.
 
 `seed` makes both types of random phase reproducible. `tick_phase` optionally
 fixes the shared HoT/DoT phase in seconds (0 inclusive, 3 exclusive); actor
@@ -82,8 +83,8 @@ each edited timeline; no checkpointing or reduced-precision simulation is
 involved. `record_events` controls the log and `observe_kinds` filters the
 observer only; neither disables internal subscriptions. CombatEvent is an
 immutable NamedTuple, so use field attributes or `_asdict()` instead of
-dataclass-specific introspection. The existing Simulation/Output interface
-is unchanged.
+dataclass-specific introspection. The existing Simulation/Output reporting path remains available; see [TODO](TODO.md)
+for the planned input validation and adapter redesign.
 
 Run `python -m benchmarks.preview` for a synthetic eight-player benchmark
 with fixed phases; it prints median wall time and verifies that preview
@@ -99,7 +100,7 @@ python -m compileall -q src main.py
 
 Tests cover shared ticks, registry and aliases, per-skill smoke, damage batches
 and threshold snapshots, GCD hit counts, one-hit mitigation, DoT refresh and
-cleanse, max HP overlap, state-gated followups, action transformations,
+cleanse, max HP overlap, explicit resolved followups,
 channel interruption, shield consumption and independent refill lifetime,
 reaction delays/override, absorbed Bell hits, negative countdowns, independent
 regeneration phases, ground pulses and aura linger, damage breakdown, visible

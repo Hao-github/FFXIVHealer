@@ -1,20 +1,10 @@
 """DPS healing, shields, mitigation and local triggered-healing effects; no DPS rotation."""
 from .dsl import *
 
-def lifesteal(ctx):
-    # The guide does not expose coefficients. Do not invent a damage formula.
-    """Use actual triggering hit damage and a configured/default coefficient."""
-    if ctx.event and ctx.event.amount is not None:
-        fraction = ctx.battle.lifesteal_fractions.get(ctx.skill.id,.1)
-        if fraction is not None:
-            ctx.fixed(ctx.event.amount*fraction,ctx.source)
-            return
-    ctx.diagnostic("requires outgoing damage and a configured lifesteal fraction")
-
 MELEE=("mnk","drg","nin","sam","rpr","vpr")
 RANGED=("brd","mch","dnc")
 CASTERS=("blm","smn","rdm","pct")
-mnk, drg, nin, sam, rpr = map(SkillBook, ("mnk", "drg", "nin", "sam", "rpr"))
+mnk, nin, sam, rpr = map(SkillBook, ("mnk", "nin", "sam", "rpr"))
 brd, mch, dnc = map(SkillBook, RANGED)
 blm, smn, rdm, pct = map(SkillBook, CASTERS)
 SHARED = tuple(book.ability("Second Wind",heal(800,SELF))
@@ -76,8 +66,6 @@ SKILLS = SHARED + (
         modifiers=(mitigation(.8),),rules=(on(received(),hot("earths_resolve",100,15,SELF),once=True),)),SELF),
         apply(status("earths_rumination",30),SELF)),
     mnk.ability("Earth's Reply",earth_reply),
-    drg.ability("Life Surge",apply(status("life_surge",5,rules=(
-        on(action(filter=action_filter(kind=WEAPONSKILL),hit=True),lifesteal,remove(),once=True),)),SELF)),
     nin.ability("Shade Shift",barrier("shade_shift",max_hp_fraction(.2),20,SELF)),
     sam.ability("Third Eye",apply(status("third_eye",4,
         modifiers=(mitigation(.9,next_hit=True),),rules=(on(received(reserved=True),remove(),once=True),)),SELF)),
@@ -95,7 +83,7 @@ SKILLS = SHARED + (
     dnc.ability("Ending",end_partner),
     dnc.ability("Curing Waltz",dance_waltz),
     dnc.ability("Improvisation",improvisation),
-    dnc.ability("Improvised Finish",settle("rising_rhythm"),requires="rising_rhythm"),
+    dnc.ability("Improvised Finish",settle("rising_rhythm")),
     blm.ability("Manaward",barrier("manaward",max_hp_fraction(.3),20,SELF)),
     smn.skill("Physick",SPELL,heal(400),tags=("healing_spell",)),
     smn.ability("Everlasting Flight",hot("everlasting_flight",100,21,PARTY),pet=True),
@@ -109,5 +97,5 @@ SKILLS = SHARED + (
     pct.skill("Star Prism",SPELL,heal(400,PARTY),tags=("attack",)),
     pct.ability("Tempera Coat",barrier("tempera_coat",max_hp_fraction(.2),10,SELF)),
     pct.ability("Tempera Grassa",remove("tempera_coat",SELF),
-        barrier("tempera_grassa",max_hp_fraction(.1),10,PARTY),requires="tempera_coat"),
+        barrier("tempera_grassa",max_hp_fraction(.1),10,PARTY)),
 )

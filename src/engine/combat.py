@@ -1,6 +1,6 @@
 """Event-driven party HP simulation. Owns mutable state, subscriptions and settlement.
 Internal times are integer milliseconds; public scheduling accepts seconds.
-Offensive inputs describe actual hits, not a complete rotation or damage simulator."""
+Offensive inputs describe hit counts, not a complete rotation or damage simulator."""
 from __future__ import annotations
 
 from collections import defaultdict, deque
@@ -126,7 +126,7 @@ class EffectContext:
 
     @property
     def hit_count(self):
-        return len(self.params.get("_hits", ()))
+        return self.params.get("_hits", 0)
 
     def targets(self, selector):
         """Resolve a relative Target or Linked selector to actors."""
@@ -138,27 +138,23 @@ class EffectContext:
             actor = self.selected
         elif selector is Target.HOLDER:
             actor = self.holder
-        elif selector is Target.EVENT_TARGET:
-            actor = self.event.target if self.event else None
         elif isinstance(selector, Linked):
             actor = self.battle.actors.get(self.source.links.get(selector.key))
         else:
             raise KeyError(selector)
         return (actor,) if actor else ()
 
-    def statuses(self, id, target=Target.HOLDER, *, own=True):
-        """Find matching status instances; own=False allows other casters' statuses."""
+    def statuses(self, id, target=Target.HOLDER):
+        """Find matching status instances owned by the source or source-independent."""
         if id is None:
             return (self.status,) if self.status and self.status.uid in self.battle.instances else ()
         return tuple(s for a in self.targets(target) for s in a.statuses.values()
-                     if s.spec.id == id and (not own or s.source is self.source or s.spec.source_independent))
+                     if s.spec.id == id and (s.source is self.source or s.spec.source_independent))
 
-    def find(self, id, actor=None, *, own=True):
+    def find(self, id, actor=None):
         """Find a status by ID, normally owned by the source or source-independent."""
         actor = actor or self.holder
-        if own:
-            return actor.statuses.get((id,self.source.id)) or actor.statuses.get((id,""))
-        return next((s for s in actor.statuses.values() if s.spec.id == id), None)
+        return actor.statuses.get((id,self.source.id)) or actor.statuses.get((id,""))
 
     def execute(self, *effects):
         """Run effects in declaration order within one shared context."""
@@ -273,7 +269,7 @@ class EffectContext:
 class Battle:
     """Own actors, subscriptions and a deterministic millisecond event heap for one encounter."""
     def __init__(self, actors, *, seed=None, tick_phase=None, observer=None,
-                 lifesteal_fractions=None, natural_regen=False,
+                 natural_regen=False,
                  record_events=True, observe_kinds=None):
         """Sample tick phases with seed; observation and log filters never disable mechanics."""
         actors = tuple(actors)
@@ -293,7 +289,6 @@ class Battle:
         self._has_emitted = False
         self.events: list[tuple[int, CombatEvent]] = []
         self.diagnostics: set[str] = set()
-        self.lifesteal_fractions = dict(lifesteal_fractions or {})
         # One shared HoT/DoT phase, independent life-regeneration phase per actor.
         self.regen_phases = {a.id: rng.randrange(3000) for a in actors} if natural_regen else {}
         self.instances: dict[int, StatusInstance] = {}
@@ -324,7 +319,7 @@ class Battle:
         self._schedule(when, 1, callback, *args)
 
     def schedule_action(self, time, source, skill, target=None, **params):
-        """Queue a resolved cast; params describe hits, damage, channel duration and flags."""
+        """Queue a resolved cast; params describe hits, channel duration and flags."""
         self._schedule_input(time, self.cast, source, skill, target, params)
 
     def schedule_damage(self, time, target, amount, damage_type="magic", name="Damage"):
@@ -431,43 +426,26 @@ class Battle:
         return self
 
     def cast(self, source_id, skill, target_id=None, params=None):
-        """Resolve state-gated action effects and dispatch one action event plus each landed hit."""
+        """Execute the supplied resolved action and dispatch one action event plus each landed hit."""
         source = self.actors[source_id]
         target = self.actors[target_id or source_id]
         params = dict(params or {})
         if not source.alive or not params.get("success", True):
             return
         ctx = EffectContext(self,source,target,skill,params=params)
-        replacement = next((s for prerequisite,s in skill.transforms
-                            if ctx.find(prerequisite,source)),None)
-        if replacement:
-            skill = replacement
-            ctx = EffectContext(self,source,target,skill,params=params)
-        if ((skill.requires and not ctx.find(skill.requires,source))
-                or any(ctx.find(id,source) for id in skill.forbids)):
-            ctx.diagnostic("action prerequisites not met")
-            return
-        hits = ()
+        hits = 0
         if "attack" in skill.tags:
-            hits = params.get("hits")
-            if hits is None:
-                hits = (params.get("damage"),)
-            elif isinstance(hits, Real):
-                if int(hits)!=hits or hits<0:
-                    raise ValueError("hits must be a nonnegative integer or list of damage amounts")
-                hits = (params.get("damage"),)*int(hits)
-            else:
-                hits = tuple(hits)
+            hits = params.get("hits", 1)
+            if not isinstance(hits, Real) or int(hits) != hits or hits < 0:
+                raise ValueError("hits must be a nonnegative integer")
+            hits = int(hits)
         ctx.params["_hits"] = hits
         ctx.execute(*skill.effects)
         ctx.finish()
         self._publish(EventKind.ACTION_RESOLVED,source,target,skill,
                       direct=True,cost=ctx.cost,hit=bool(hits))
-        for hit in hits:
-            self._publish(EventKind.ACTION_HIT,source,None,skill,
-                          amount=None if hit is None else int(hit),direct=True,hit=True,
-                          damage_type=params.get("damage_type",
-                              "physical" if skill.category is Kind.WEAPONSKILL else "magic"))
+        for _ in range(hits):
+            self._publish(EventKind.ACTION_HIT,source,None,skill,direct=True,hit=True)
         self._drain()
 
     def _observes(self, kind):
@@ -619,10 +597,10 @@ class Battle:
         target.statuses[key] = inst
         self.instances[inst.uid] = inst
         if spec.snapshot is not Snapshot.LIVE:
-            inst.source_multiplier = ctx.multiplier(ctx.source,Direction.OUTGOING,magic=spec.snapshot_magic)
+            inst.source_multiplier = ctx.multiplier(ctx.source,Direction.OUTGOING)
             inst.critical = ctx.critical()
             if spec.snapshot is Snapshot.BOTH:
-                inst.target_multiplier = ctx.multiplier(target,Direction.INCOMING,magic=spec.snapshot_magic)
+                inst.target_multiplier = ctx.multiplier(target,Direction.INCOMING)
         if spec.max_hp_ratio:
             self._refresh_max_hp(target)
         for listeners in self._subscriptions(inst):
