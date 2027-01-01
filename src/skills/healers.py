@@ -135,7 +135,7 @@ SCH = (
     fairy("Seraphic Illumination",buff("fey_illumination",20,
         outgoing(1.1,action=action_filter(kind=SPELL)),mitigation(.95,"magic"),target=PARTY)),
     fairy("Fey Blessing",heal(320,PARTY)),
-    fairy("Consolation",heal(250,PARTY),shield_after("consolation",1,PARTY)),
+    fairy("Consolation",heal(250,PARTY),shield_after("seraphic_veil",1,PARTY)),
     sch.skill("Embrace",SPELL,heal(180,magic=False),pet=True),
     sch.skill("Seraphic Veil",SPELL,heal(180,magic=False),
           shield_after("seraphic_veil",1),pet=True),
@@ -251,6 +251,7 @@ AST = (
 def haima_barriers(id, potency, final_potency, duration, target=SELECTED):
     """Share Haima/Panhaima's counter and independent shield lifetimes."""
     counter = status(f"{id}_stacks", duration, stacks=5, snapshot=Snapshot.BOTH,
+                     source_independent=True,
                      rules=(on(expire(), heal(per_stack(final_potency), HOLDER)),))
     def refill(ctx):
         if (stacks := ctx.find(counter.id)) and stacks.stacks:
@@ -259,8 +260,9 @@ def haima_barriers(id, potency, final_potency, duration, target=SELECTED):
     shield = status(id, duration, barrier=potency, rules=(on(broken(), refill),))
     def effect(ctx):
         for actor in ctx.targets(target):
-            ctx.apply(counter, actor)
-            ctx.apply(shield, actor)
+            # Only an accepted shield replaces its associated stack window.
+            if ctx.apply(shield, actor):
+                ctx.apply(counter, actor)
     return effect
 
 def pepsis(ctx):
