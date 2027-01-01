@@ -176,7 +176,7 @@ def collective(ctx):
     pulses = (mit("collective_unconscious",10,.9,PARTY),hot("wheel_of_fortune",100,15,PARTY))
     ctx.execute(*pulses)
     if duration:
-        ctx.execute(apply(status("collective_channel",duration,interval_ms=3000,display=False,rules=(
+        ctx.execute(apply(status("collective_channel",duration,display=False,rules=(
             on(channel_tick(),*pulses),
             on(Trigger(EventKind.ACTION_RESOLVED,lambda s,e: e.actor is s.source
                        and e.skill.id!="ast.collective_unconscious"),remove(),once=True),
@@ -244,7 +244,7 @@ def pepsis(ctx):
                 break
 
 KARDIA = status("kardia",None,rules=(
-    on(action(filter=action_filter(kind=SPELL,tags=("attack","gcd")),landed=True),
+    on(action(filter=action_filter(kind=SPELL),landed=True),
        heal(170,Linked("kardia"),magic=False,tag="kardia_heal")),))
 
 SAGE_ATTACKS = ("Dosis", "Dosis II", "Dosis III", "Dyskrasia", "Dyskrasia II",
@@ -263,7 +263,7 @@ SGE = (
         aliases=("EkurasianPrognosis",)),
     sge.spell("Eukrasian Prognosis II",heal(100,PARTY),
         shield_after("eukrasian_prognosis",3.6,PARTY,group="gcd_healing_barrier")),
-    sge.spell("Pneuma",heal(600,PARTY),tags=("attack","gcd")),
+    sge.spell("Pneuma",heal(600,PARTY),tags=("attack",)),
     sge.ability("Kardia",bind_link("kardia"),apply(KARDIA,SELF)),
     sge.ability("Soteria",buff("soteria",15,
         outgoing(1.7,action=action_filter(tags=("kardia_heal",)),consume=1),stacks=4)),

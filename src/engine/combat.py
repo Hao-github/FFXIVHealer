@@ -83,7 +83,7 @@ class CombatEvent(NamedTuple):
     actor: Actor | None = None
     target: Actor | None = None
     skill: SkillSpec | None = None
-    amount: int | None = None  # Resolved amount before HP clamping; may be absent on a hit.
+    amount: int | None = None  # Resolved damage or healing before HP clamping.
     effective: int = 0  # Actual HP change (positive damage or healing magnitude).
     status_uid: int | None = None
     direct: bool = False
@@ -109,6 +109,7 @@ class EffectContext:
         """Bind a cast or rule to its actors, optional status/event and realized action parameters."""
         self.battle, self.source, self.selected, self.skill = battle, source, selected, skill
         self.status, self.event, self.params = status, event, params or {}
+        self.hit_count = 0
         self.last_heals, self._spent = {}, set()
         self._cast_flags = None
         self._pending_heals = []
@@ -123,10 +124,6 @@ class EffectContext:
     @property
     def now(self):
         return self.battle.now
-
-    @property
-    def hit_count(self):
-        return self.params.get("_hits", 0)
 
     def targets(self, selector):
         """Resolve a relative Target or Linked selector to actors."""
@@ -429,7 +426,7 @@ class Battle:
         """Execute the supplied resolved action and dispatch one action event plus each landed hit."""
         source = self.actors[source_id]
         target = self.actors[target_id or source_id]
-        params = dict(params or {})
+        params = params or {}
         if not source.alive or not params.get("success", True):
             return
         ctx = EffectContext(self,source,target,skill,params=params)
@@ -439,7 +436,7 @@ class Battle:
             if not isinstance(hits, Real) or int(hits) != hits or hits < 0:
                 raise ValueError("hits must be a nonnegative integer")
             hits = int(hits)
-        ctx.params["_hits"] = hits
+        ctx.hit_count = hits
         ctx.execute(*skill.effects)
         ctx.finish()
         self._publish(EventKind.ACTION_RESOLVED,source,target,skill,
@@ -514,10 +511,9 @@ class Battle:
 
     def _schedule_channel_tick(self, inst):
         """Queue the next channel tick, including one exactly at its endpoint."""
-        interval = inst.spec.interval_ms
-        if interval and inst.uid in self.instances and (
-                inst.expires_at is None or self.now+interval <= inst.expires_at):
-            self._schedule(self.now+interval,-1,self._channel_tick,inst.uid)
+        if inst.uid in self.subscriptions.get(EventKind.CHANNEL_TICK, ()) and (
+                inst.expires_at is None or self.now+3000 <= inst.expires_at):
+            self._schedule(self.now+3000,-1,self._channel_tick,inst.uid)
 
     def _fire(self, inst, event):
         """Evaluate matching rules, cooldowns and stack costs before executing effects."""

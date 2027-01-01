@@ -47,7 +47,7 @@ def improvisation(ctx):
     ctx.execute(pulse)
     # Explicit duration denotes a planned finish. Another action cancels it.
     triggers = (release(),) if requested is None else (release(),expire())
-    ctx.execute(apply(status("rising_rhythm",duration,interval_ms=3000,rules=(
+    ctx.execute(apply(status("rising_rhythm",duration,rules=(
         on(channel_tick(),pulse),
         on(triggers,improvised_barrier,once=True),
         on(Trigger(EventKind.ACTION_RESOLVED,lambda s,e: e.actor is s.source

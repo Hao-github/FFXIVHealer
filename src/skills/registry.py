@@ -70,7 +70,7 @@ class Catalog:
                     raise ValueError(f"Duplicate alias: {entry.job}/{name}")
                 aliases[key]=entry.id
         # Generic offensive GCDs are event inputs, not a full job-action catalog.
-        self._gcd = {j.id: skill(j.id,"attack_gcd","Attack GCD",
+        self._gcd = {j.id: entries.get(f"{j.id}.attack_gcd") or skill(j.id,"attack_gcd","Attack GCD",
                              Kind.SPELL if j.role in ("healer","caster") else Kind.WEAPONSKILL,
                              tags=("attack",)) for j in JOBS}
         self.by_id=MappingProxyType(entries)
@@ -92,16 +92,15 @@ class Catalog:
             return entry
         key = normalize(name)
         if key in ("gcd","attackgcd",normalize(f"{job}.attack_gcd")):
-            return self.by_id.get(f"{job}.attack_gcd",self._gcd[job])
+            return self._gcd[job]
         try:
             return self.by_id[self._aliases[job,key]]
         except KeyError:
             raise ValueError(f"Unknown skill {name!r} for {job}") from None
 
-    def skills_for(self,job,*,modeled_only=False):
-        """List registered actions; modeled_only excludes entries without effects."""
+    def skills_for(self,job):
+        """List registered actions for the job."""
         job_id=self.job(job).id
-        skills=tuple(s for s in self.by_id.values() if s.job==job_id)
-        return tuple(s for s in skills if s.effects) if modeled_only else skills
+        return tuple(s for s in self.by_id.values() if s.job==job_id)
 
 CATALOG=Catalog()

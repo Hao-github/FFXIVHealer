@@ -132,9 +132,8 @@ def ground_hot(id, potency, duration, modifier):
     return effect
 
 def channel_hot(id, potency, duration, target=SELECTED):
-    """Periodic healing on a cast-relative channel interval rather than global ticks."""
-    return apply(status(id, duration, interval_ms=3000,
-                        rules=(on(channel_tick(), heal(potency, HOLDER)),)), target)
+    """Periodic healing every three seconds from channel start, not on global ticks."""
+    return apply(status(id, duration, rules=(on(channel_tick(), heal(potency, HOLDER)),)), target)
 
 def delayed(id, potency, duration, target=SELECTED, *, threshold=None, inclusive=True):
     """Heal on expiry or an optional HP threshold, then consume the status."""
@@ -197,8 +196,6 @@ def skill(job, key, name, category, *effects, aliases=(), tags=(), cost=None,
     """Build a stable job.key action; heal_delay is seconds for triggered direct recovery."""
     if heal_delay < 0:
         raise ValueError("Healing delay cannot be negative")
-    if "attack" in tags and category is not ABILITY:
-        tags = (*tags,"gcd")
     return SkillSpec(f"{job}.{key}", job, name, category, effects, frozenset(tags),
                      tuple(aliases), cost, pet, ms(heal_delay))
 

@@ -127,7 +127,6 @@ class StatusSpec:
     hp_floor: int = 0  # Minimum HP while taking damage (e.g. invulnerability).
     exclusive_group: str | None = None  # Replace other statuses in this group.
     source_independent: bool = False  # One slot per holder, regardless of source.
-    interval_ms: int | None = None  # Cast-relative channel tick spacing.
     display: bool = True  # Include the status in visible report snapshots.
 
 @dataclass(frozen=True, slots=True)

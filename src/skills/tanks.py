@@ -60,7 +60,7 @@ def nascent_heal(ctx):
         if actor is not ctx.source:
             ctx.fixed(raw,actor)
 
-WEAPON_HIT = action(filter=action_filter(kind=WEAPONSKILL,tags=("gcd",)),hit=True)
+WEAPON_HIT = action(filter=action_filter(kind=WEAPONSKILL),hit=True)
 WAR = (
     war.skill("Storm's Path",WEAPONSKILL,
           on_combo(heal(250,SELF,magic=False)),tags=("attack",)),
@@ -105,7 +105,7 @@ def walking_expired(ctx):
 
 WALKING_DEAD = status("walking_dead",10,hp_floor=1,rules=(
     on(action(filter=action_filter(kind=WEAPONSKILL),hit=True),heal(1500,SELF)),
-    on(action(filter=action_filter(kind=SPELL,tags=("attack",)),hit=True),heal(1500,SELF)),
+    on(action(filter=action_filter(kind=SPELL),hit=True),heal(1500,SELF)),
     on(healed(target=HOLDER,direct=False),walking_recovered),
     # direct=True filters secondary heals; direct=False means accept both.
     on(expire(),walking_expired),
