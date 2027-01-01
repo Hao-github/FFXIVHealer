@@ -2,13 +2,15 @@
 from functools import partial
 import unittest
 
-from src.engine.combat import Actor, Battle
+from src.engine.models import Actor
+from src.engine.battle import Battle
 from src.skills.dsl.book import SkillBook
 from src.skills.dsl.effects import (apply, bind_link, buff, cleanse, ground_hot, heal, hot,
-                                   max_hp_fraction, previous_heal_fraction, status,
+                                   status,
                                    periodic_damage as damage_status)
+from src.skills.dsl.formulas import max_hp_fraction, previous_heal_fraction
 from src.skills.dsl.model import Direction, EventKind, HealingModifier, Linked, Target
-from src.skills.dsl.triggers import on, status_trigger
+from src.skills.dsl.triggers import on
 
 
 BOOK = SkillBook("test")
@@ -21,7 +23,7 @@ CLEANSE = BOOK.ability("Cleanse", cleanse())
 
 def periodic_damage(battle, actor, amount, duration, dispellable=False):
     # Test a periodic state directly, with exactly the same apply/expiry path as HoT.
-    rule = on(status_trigger(EventKind.TICK),
+    rule = on(EventKind.TICK,
               lambda ctx: ctx.battle.resolve_hp(((ctx.holder, -amount, amount),),
                                                damage_type="dot", name="DoT"))
     battle.apply(status("DoT", duration/1000, rules=(rule,), dispellable=dispellable, periodic="damage"), actor)
@@ -304,8 +306,8 @@ class BattleTests(unittest.TestCase):
     def test_generic_expiry_rule_and_tick_gates(self):
         battle = self.make_party(tick_phase=0)
         a, b = battle.actors
-        rules = (on(status_trigger(EventKind.TICK), heal(10), cooldown=6, consume=1),
-                 on(status_trigger(EventKind.EXPIRE), heal(30)))
+        rules = (on(EventKind.TICK, heal(10), cooldown=6, consume=1),
+                 on(EventKind.EXPIRE, heal(30)))
         skill = BOOK.ability("Status", apply(status("state", 9, stacks=2, rules=rules)))
         battle.cast(a, skill, b)
         battle.run(9000)

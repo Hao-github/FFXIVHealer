@@ -13,16 +13,17 @@ from src.config import (
 )
 from src.skills.dsl import ms
 from src.skills.dsl.book import SkillBook
-from src.skills.dsl.effects import apply, barrier, heal, hot, previous_heal_fraction, status
-from src.skills.dsl.model import EventKind, Kind, Snapshot, Target
-from src.skills.dsl.triggers import action_filter, healed, hp_below, on, received, status_trigger
+from src.skills.dsl.effects import apply, barrier, heal, hot, status
+from src.skills.dsl.formulas import previous_heal_fraction
+from src.skills.dsl.model import EventKind, Kind, Target
+from src.skills.dsl.triggers import action_filter, healed, hp_below, on, received
 
 
 class DefinitionTests(unittest.TestCase):
     def test_dsl_imports_without_either_engine(self):
         subprocess.run([sys.executable, "-c", """
 import sys
-from src.skills.dsl import book, effects, model, triggers
+from src.skills.dsl import book, effects, formulas, model, triggers
 assert not any(name.startswith(('src.engine', 'src.models', 'src.Simulation', 'src.skills.registry'))
                for name in sys.modules)
 """], check=True)
@@ -55,13 +56,13 @@ assert not any(name.startswith(('src.engine', 'src.models', 'src.Simulation', 's
         spec = book.spell("Adloquium", single=True)
         gate = action_filter(kind=Kind.SPELL, ids=(spec.id,), tags=("healing_spell",))
         self.assertTrue(gate.matches(spec))
-        self.assertFalse(gate.matches(spec, magic=False))
+        self.assertFalse(gate.matches(spec, category=Kind.ABILITY))
         self.assertTrue(action_filter(kind=Kind.WEAPONSKILL).matches(
             book.skill("GCD", Kind.WEAPONSKILL)))
 
     def test_status_and_rule_units(self):
-        rule = on(status_trigger(EventKind.TICK), heal(100), cooldown=.6, consume=1, once=True)
-        spec = status("regen", 15, stacks=2, rules=(rule,), snapshot=Snapshot.BOTH)
+        rule = on(EventKind.TICK, heal(100), cooldown=.6, consume=1, once=True)
+        spec = status("regen", 15, stacks=2, rules=(rule,), snapshot=True)
         self.assertEqual((spec.duration_ms, spec.stacks), (15000, 2))
         self.assertEqual((rule.cooldown_ms, rule.consume, rule.once), (600, 1, True))
         self.assertEqual(rule.triggers[0].kind, EventKind.TICK)
@@ -74,7 +75,7 @@ assert not any(name.startswith(('src.engine', 'src.models', 'src.Simulation', 's
         ctx.targets.return_value = (actor,)
         heal(300, Target.PARTY)(ctx)
         ctx.targets.assert_called_once_with(Target.PARTY)
-        ctx.heal.assert_called_once_with(300, (actor,), magic=None, tag=None)
+        ctx.heal.assert_called_once_with(300, (actor,), category=None, tag=None)
         spec = status("buff", 10)
         apply(spec)(ctx)
         ctx.apply.assert_called_once_with(spec, actor)
@@ -84,10 +85,11 @@ assert not any(name.startswith(('src.engine', 'src.models', 'src.Simulation', 's
         spec, holder = ctx.apply.call_args.args
         self.assertIs(holder, actor)
         self.assertEqual((spec.id, spec.duration_ms, spec.snapshot),
-                         ("regen", 18000, Snapshot.BOTH))
+                         ("regen", 18000, True))
         self.assertEqual(spec.rules[0].triggers[0].kind, EventKind.TICK)
+        ctx.status = SimpleNamespace(tick_amount=None, spec=spec, holder=actor)
         spec.rules[0].effects[0](ctx)
-        ctx.heal.assert_called_once_with(250, (actor,), magic=None, tag=None)
+        ctx.heal.assert_called_once_with(250, actor)
 
     def test_damage_trigger(self):
         holder = object()
@@ -97,7 +99,7 @@ assert not any(name.startswith(('src.engine', 'src.models', 'src.Simulation', 's
         self.assertTrue(received().condition(inst, event))
         self.assertFalse(received(hp_loss=True).condition(inst, event))
         self.assertTrue(received(reserved=True).condition(inst, event))
-        self.assertTrue(status_trigger(EventKind.TICK).condition(inst, event))
+        self.assertIsNone(on(EventKind.TICK, heal(1)).triggers[0].condition)
 
     def test_healing_trigger_filters_source_and_holder(self):
         inst = SimpleNamespace(source=object(), holder=object())

@@ -1,272 +1,16 @@
-"""Event-driven HP simulation: actor state, event queue, server ticks and settlement.
-All runtime times are integer milliseconds; the input layer converts seconds.
-Aggregate persistent status effects when states change; dispatch only subscribed rules.
+"""Event-driven encounter execution, status lifetime and unified HP settlement.
+Runtime times are integer milliseconds; the input layer converts seconds.
 """
-from __future__ import annotations
-
 from collections import defaultdict, deque
-from dataclasses import dataclass, field
 from functools import partial, wraps
 from heapq import heappop, heappush
 from itertools import count
-from math import inf
 from random import Random
-from typing import NamedTuple
 
-from src.config import (CRIT_MULTIPLIER, PET_COEFFICIENT, SHIELD_PRIORITY,
-                        SHIELD_OVERWRITE_PRIORITY)
-from src.skills.dsl.model import (CastModifier, Direction, EventKind, HealingModifier, Kind, Linked, Mitigation,
-                                  SkillSpec, Snapshot, StatusSpec, Target)
-
-
-@dataclass(slots=True)
-class Actor:
-    """Mutable party member: HP, named links, statuses and cached combat attributes."""
-    id: str
-    job: str
-    base_hp: int
-    potency: float  # HP recovered per point of healing potency before modifiers.
-    physical_defense: float = 1
-    magic_defense: float = 1
-    crit_multiplier: float = CRIT_MULTIPLIER
-    pet_coefficient: float = PET_COEFFICIENT
-    hp: int = field(init=False)
-    max_hp: int = field(init=False)
-    links: dict[str, Actor] = field(default_factory=dict)
-    statuses: dict[tuple[str, str | None], StatusInstance] = field(default_factory=dict)
-
-    # Derived from active states, never a second source of truth.
-    healing_rates: dict = field(init=False, default_factory=dict)
-    damage_factors: dict = field(init=False, default_factory=lambda: {"magic": 1., "physical": 1.})
-    conditional_healing: tuple = field(init=False, default=())
-    cast_modifiers: tuple = field(init=False, default=())
-    next_hit: tuple = field(init=False, default=())
-    shields: tuple = field(init=False, default=())
-    shield_total: int = field(init=False, default=0)
-    hp_floor: int = field(init=False, default=0)
-    hot_total: float = field(init=False, default=0)
-    dot_total: float = field(init=False, default=0)
-
-    def __post_init__(self):
-        self.hp = self.max_hp = self.base_hp
-
-    def refresh(self):
-        """Rebuild aggregates on status changes, without inverse multiplication or drift.
-
-        Periodic totals are noncritical snapshot HP per server tick; live/formula
-        effects are excluded and evaluated in their own rules.
-        """
-        healing, damage = defaultdict(lambda: 1.), {"magic": 1., "physical": 1.}
-        conditional, casts, next_hit, shields = [], [], [], []
-        self.hot_total = self.dot_total = self.hp_floor = 0
-        hp_ratio = 1.
-        for inst in self.statuses.values():
-            spec = inst.spec
-            self.hp_floor = max(self.hp_floor, spec.hp_floor)
-            hp_ratio *= 1+spec.max_hp_ratio
-            if inst.barrier:
-                shields.append(inst)
-            if inst.tick_amount is not None:
-                self.hot_total += max(0, inst.tick_amount)
-                self.dot_total += max(0, -inst.tick_amount)
-            for i, mod in enumerate(spec.modifiers):
-                if isinstance(mod, HealingModifier):
-                    f = mod.action
-                    if mod.consume or f and (f.ids or f.tags):
-                        conditional.append((inst, i, mod))
-                    else:
-                        healing[mod.direction, f.kind if f else None] *= mod.multiplier
-                elif isinstance(mod, Mitigation):
-                    if mod.next_hit:
-                        next_hit.append((inst, mod))
-                    else:
-                        for kind in damage:
-                            if mod.damage_type is None or mod.damage_type == kind:
-                                damage[kind] *= mod.multiplier
-                elif isinstance(mod, CastModifier):
-                    casts.append((inst, i, mod))
-        self.healing_rates, self.damage_factors = dict(healing), damage
-        self.conditional_healing, self.cast_modifiers, self.next_hit = tuple(conditional), tuple(casts), tuple(next_hit)
-        self.shields = tuple(sorted(shields, key=lambda s: SHIELD_PRIORITY.get(s.spec.id, inf)))
-        self.shield_total = sum(s.barrier for s in shields)
-        return int(self.base_hp * hp_ratio)
-
-    def healing_multiplier(self, direction, skill, *, magic=None, tag=None, use=None):
-        """Read cached common multipliers; inspect only action-specific/consuming effects."""
-        kind = Kind.SPELL if magic is True else Kind.ABILITY if magic is False else skill.category
-        result = self.healing_rates.get((direction, None), 1.) * self.healing_rates.get((direction, kind), 1.)
-        for inst, idx, mod in self.conditional_healing:
-            if (mod.direction is direction and (mod.action is None or mod.action.matches(skill, tag, magic))
-                    and (not mod.consume or use is not None and use(inst, idx, mod.consume))):
-                result *= mod.multiplier
-        return result
-
-
-@dataclass(slots=True)
-class StatusInstance:
-    """One applied instance; all periodic and nonperiodic states share the same lifetime."""
-    uid: int
-    key: tuple[str, str | None]
-    spec: StatusSpec
-    holder: Actor
-    source: Actor | None
-    skill: SkillSpec | None
-    selected: Actor
-    applied_at: int
-    expires_at: int | None
-    critical: bool | None = None
-    source_factor: float | None = None
-    target_factor: float | None = None
-    stacks: int = 0
-    last_fired: dict[int, int] = field(default_factory=dict)
-    barrier: int = 0
-    original_barrier: int = 0
-    stored: int = 0
-    reserved: int | None = None  # Prepared attack ID for one-hit mitigation.
-    tick_amount: float | None = None  # Noncritical snapshot HP, when constant.
-
-
-class CombatEvent(NamedTuple):
-    """Immutable, lightweight record shared by mechanics and observers."""
-    kind: EventKind
-    actor: Actor | None = None
-    target: Actor | None = None
-    skill: SkillSpec | None = None
-    amount: int | None = None  # Resolved damage or healing before HP clamping.
-    effective: int = 0  # Actual HP change (positive damage or healing magnitude).
-    direct: bool = False
-    damage_type: str | None = None
-    name: str = ""
-    cost: str | None = None
-    hit: bool = False
-    hp_before: int | None = None
-    hp_after: int | None = None
-    max_hp: int = 0
-    raw_amount: float | None = None  # Damage before mitigation.
-    reduced_pct: float = 1  # Remaining multiplier before shields.
-    status_uid: int | None = None
-    attack_id: int | None = None
-    reduced_value: int = 0  # HP absorbed by barriers.
-
-
-class EffectContext:
-    """Execute one action's effects with shared targets and uncapped healing results."""
-    def __init__(self, battle, source, selected, skill, params, status=None, event=None):
-        self.battle, self.source, self.selected, self.skill = battle, source, selected, skill
-        self.status, self.event = status, event
-        self.holder = status.holder if status else selected
-        self.params = params
-        self.hit_count = 0
-        self.last_heals = {}
-        self._spent = {}
-        self._flags = None
-        self.cost = skill.cost if skill else None
-        self._delay = skill.heal_delay_ms if skill and event and event.kind not in (
-            EventKind.TICK, EventKind.CHANNEL_TICK, EventKind.EXPIRE, EventKind.RELEASE) else 0
-        self._pending_heals = []
-
-    def targets(self, selector):
-        """Resolve a relative Target or Linked selector to actors."""
-        if selector is Target.PARTY:
-            return self.battle.actors
-        if selector is Target.SELF:
-            actor = self.source
-        elif selector is Target.SELECTED:
-            actor = self.selected
-        elif selector is Target.HOLDER:
-            actor = self.holder
-        elif isinstance(selector, Linked):
-            actor = self.source.links.get(selector.key) if self.source else None
-        else:
-            raise KeyError(selector)
-        return (actor,) if actor else ()
-
-    def execute(self, *effects):
-        """Run effects in declaration order within one shared context."""
-        for effect in effects:
-            effect(self)
-
-    def apply(self, spec, actor=None, *, barrier_override=None, duration_override=None):
-        """Bind a status to the caster; overrides support copying an existing shield."""
-        return self.battle.apply(spec, actor or self.holder, self,
-                                 barrier_override=barrier_override, duration_override=duration_override)
-
-    def _use(self, inst, idx, count):
-        token = inst.uid, idx
-        if token not in self._spent:
-            if inst.stacks < count:
-                return False
-            inst.stacks -= count
-            self._spent[token] = inst
-        return True
-
-    def cast_modifiers(self):
-        """Consume matching cast flags once for all effects and targets."""
-        if self.status is not None:
-            return ()
-        if self._flags is None:
-            self._flags = tuple(mod for inst, idx, mod in self.source.cast_modifiers
-                                if mod.action.matches(self.skill) and self._use(inst, idx, 1))
-            if any(mod.free_cost for mod in self._flags):
-                self.cost = None
-        return self._flags
-
-    def critical(self):
-        """Return a guaranteed/manual outcome, or None for independent random rolls."""
-        if any(m.force_crit for m in self.cast_modifiers()):
-            return True
-        return self.params.get("critical")
-
-    def value(self, value, actor, *, magic=None, tag=None, allow_crit=True):
-        """Compute fixed HP and potency-derived HP; only potency receives modifiers."""
-        potency, fixed = value(self, actor) if callable(value) else (value, 0)
-        critical = False
-        if potency:
-            inst = self.status
-            source_factor = (inst.source_factor if inst and inst.source_factor is not None
-                             else self.source.potency * self.source.healing_multiplier(
-                                 Direction.OUTGOING, self.skill, magic=magic, tag=tag, use=self._use))
-            target_factor = (inst.target_factor if inst and inst.target_factor is not None
-                             else actor.healing_multiplier(Direction.INCOMING, self.skill,
-                                                           magic=magic, tag=tag, use=self._use))
-            potency *= source_factor * target_factor
-            if allow_crit:
-                critical = self.critical()
-                if critical is None:
-                    critical = bool(self.battle.crit_rate and self.battle.crit_rng.random() < self.battle.crit_rate)
-                if critical:
-                    potency *= self.source.crit_multiplier
-            if self.skill.pet:
-                potency *= self.source.pet_coefficient
-        return max(0, int(potency + fixed)), critical
-
-    def heal(self, value, actor=None, *, magic=None, tag=None):
-        """Prepare a heal for one actor or a target tuple; return the last raw amount."""
-        targets = actor if isinstance(actor, tuple) else (actor or self.holder,)
-        changes = []
-        raw = 0
-        for target in targets:
-            if target.hp <= 0:
-                continue
-            raw, critical = self.value(value, target, magic=magic, tag=tag)
-            self.last_heals[target.id] = (raw, critical)
-            changes.append((target, raw, None))
-        if self._delay:
-            self._pending_heals.extend(changes)
-        else:
-            self.battle.resolve_hp(changes, source=self.source, skill=self.skill,
-                                   name=self.status.spec.id if self.status else "", direct=self.status is None)
-        return raw
-
-    def finish(self):
-        """Schedule prepared reactions and remove exhausted one-cast modifiers."""
-        if self._pending_heals:
-            self.battle.schedule(self.battle.now+self._delay,
-                partial(self.battle.resolve_hp, self._pending_heals, source=self.source,
-                        skill=self.skill, name=self.status.spec.id))
-        for inst in self._spent.values():
-            if inst.stacks == 0:
-                self.battle.remove(inst)
+from src.config import SHIELD_OVERWRITE_PRIORITY
+from src.skills.dsl.model import Direction, EventKind
+from .context import EffectContext
+from .models import CombatEvent, StatusInstance
 
 
 def settlement(method):
@@ -278,7 +22,7 @@ def settlement(method):
             result = method(battle, *args, **kwargs)
         finally:
             battle._depth -= 1
-        if not battle._depth:
+        if not battle._depth and battle._pending:
             battle._drain()
         return result
     return run
@@ -340,7 +84,6 @@ class Battle:
         while self._queue and self._queue[0][0] <= until:
             self.now, _, _, callback, args = heappop(self._queue)
             callback(*args)
-            self._drain()
         self._periodic_from = until+1
         self.now = until
         return self
@@ -353,7 +96,6 @@ class Battle:
             return
         target = target or source
         ctx = EffectContext(self, source, target, skill, params)
-        ctx.hit_count = params.get("hits", 1) if "attack" in skill.tags else 0
         ctx.execute(*skill.effects)
         ctx.finish()
         self._publish(CombatEvent(EventKind.ACTION_RESOLVED, source, target, skill,
@@ -461,34 +203,39 @@ class Battle:
         """Prepare one damage packet with ordered follow-up statuses.
 
         Each status is a definition or a factory accepting the persistent damage
-        factor. One-hit mitigation only applies to the direct packet.
+        factor. One-hit mitigation only applies to the direct packet. Landing
+        completes all HP changes and status applications before queued reactions.
         """
         targets = self.actors if target is None else (target,)
-        changes, effects = [], []
-        attack_id = None if damage_type == "dot" else next(self._seq)
+        changes, factors = [], []
+        attack_id = next(self._seq)
         for actor in targets:
             if actor.hp <= 0:
                 continue
-            factor = actor.damage_factors.get(damage_type, 1.)
-            factor *= (actor.magic_defense if damage_type == "magic" else
-                       actor.physical_defense if damage_type == "physical" else 1)
+            factor = actor.damage_factors[damage_type]
+            factor *= actor.magic_defense if damage_type == "magic" else actor.physical_defense
             direct_factor = factor
-            if amount > 0 and attack_id is not None:
+            if amount > 0:
                 for inst, mod in actor.next_hit:
-                    if inst.reserved is None and mod.damage_type in (None, damage_type):
+                    if inst.reserved in (None, attack_id) and mod.damage_type in (None, damage_type):
                         inst.reserved = attack_id
                         direct_factor *= mod.multiplier
             changes.append((actor, -max(0, amount*direct_factor), amount))
-            for definition in statuses:
-                spec = definition(factor) if callable(definition) else definition
-                effects.append(partial(self.apply, spec, actor))
+            if statuses:
+                factors.append((actor, factor))
+        attachments = [(actor, definition(factor) if callable(definition) else definition)
+                       for definition in statuses for actor, factor in factors]
 
         settle = partial(self.resolve_hp, changes, damage_type=damage_type, name=name, attack_id=attack_id)
-        def land():
-            settle()
-            for effect in effects:
-                effect()
-        callback = land if effects else settle
+        if attachments:
+            @settlement
+            def land(battle):
+                settle()
+                for actor, spec in attachments:
+                    battle.apply(spec, actor)
+            callback = partial(land, self)
+        else:
+            callback = settle
         if delay is None:
             callback()
         else:
@@ -512,13 +259,13 @@ class Battle:
         skill = ctx.skill if ctx else None
         key = (spec.id, source.id if source and not spec.source_independent else None)
         value = 0
-        replaced = []
+        replaced = {}
         if spec.barrier is not None:
             value = ctx.value(spec.barrier, holder, allow_crit=False)[0] if barrier_override is None else barrier_override
             if not value:
                 return
-            if ctx and any(m.convert_barrier for m in ctx.cast_modifiers()):
-                ctx.heal(lambda c,a: (0, value), holder)
+            if ctx and ctx.convert_barrier:
+                self.resolve_hp(((holder, value, None),), source=source, skill=skill, direct=True)
                 return
             conflicts = [s for s in holder.shields if s.barrier and (s.spec.id == spec.id
                          or spec.barrier_group and s.spec.barrier_group == spec.barrier_group)]
@@ -526,34 +273,34 @@ class Battle:
             if any(s.barrier > value if s.spec.id == spec.id else
                    SHIELD_OVERWRITE_PRIORITY.get(s.spec.id, 0) > rank for s in conflicts):
                 return
-            replaced.extend(conflicts)
+            replaced.update((s.key, s) for s in conflicts)
         if spec.exclusive_group:
             for inst in tuple(holder.statuses.values()):
                 if inst.spec.exclusive_group == spec.exclusive_group:
-                    replaced.append(inst)
+                    replaced[inst.key] = inst
         if previous := holder.statuses.get(key):
-            replaced.append(previous)
-        for inst in replaced:
+            replaced[previous.key] = previous
+        for inst in replaced.values():
             self.remove(inst, refresh=False)
-        if replaced and spec.snapshot is not Snapshot.LIVE:
+        if replaced and spec.snapshot:
             holder.refresh()
         expires = None if duration is None else self.now + duration
         inst = StatusInstance(next(self._seq), key, spec, holder, source, skill,
                               ctx.selected if ctx else holder, self.now, expires,
-                              ctx.params.get("critical") if ctx else None, stacks=spec.stacks,
+                              stacks=spec.stacks,
                               barrier=value, original_barrier=value)
-        if source and spec.snapshot is not Snapshot.LIVE:
-            inst.source_factor = source.potency * source.healing_multiplier(Direction.OUTGOING, skill, use=ctx._use)
-            inst.critical = ctx.critical()
-            if spec.snapshot is Snapshot.BOTH:
-                inst.target_factor = holder.healing_multiplier(Direction.INCOMING, skill, use=ctx._use)
-        if spec.tick_value is not None:
+        if source and spec.snapshot:
+            inst.snapshot_factor = source.potency * source.healing_multiplier(
+                Direction.OUTGOING, skill, use=ctx._use)
+            inst.snapshot_factor *= holder.healing_multiplier(Direction.INCOMING, skill, use=ctx._use)
+            if skill.pet:
+                inst.snapshot_factor *= source.pet_coefficient
+            inst.critical = ctx.critical
+        if spec.tick_value is not None and not callable(spec.tick_value):
             if spec.tick_value <= 0:
                 inst.tick_amount = spec.tick_value
-            elif inst.source_factor is not None and inst.target_factor is not None:
-                inst.tick_amount = spec.tick_value * inst.source_factor * inst.target_factor
-                if skill.pet:
-                    inst.tick_amount *= source.pet_coefficient
+            elif inst.snapshot_factor is not None:
+                inst.tick_amount = spec.tick_value * inst.snapshot_factor
         holder.statuses[key] = inst
         # Index rules by the kinds they actually consume, not by skill names.
         by_kind = defaultdict(list)
@@ -614,7 +361,6 @@ class Battle:
         """Execute addressed or global rules using one shared effect context per rule."""
         if inst.holder.hp <= 0:
             return
-        params = {} if inst.critical is None else {"critical": inst.critical}
         for i, rule in rules:
             if inst.holder.statuses.get(inst.key) is not inst:
                 break
@@ -628,6 +374,6 @@ class Battle:
             inst.stacks -= rule.consume
             if rule.once or rule.cooldown_ms:
                 inst.last_fired[i] = self.now
-            ctx = EffectContext(self, inst.source, inst.selected, inst.skill, params, inst, event)
+            ctx = EffectContext(self, inst.source, inst.selected, inst.skill, status=inst, event=event)
             ctx.execute(*rule.effects)
             ctx.finish()

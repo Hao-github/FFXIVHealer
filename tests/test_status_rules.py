@@ -1,12 +1,14 @@
 """Regression coverage for shared effects, cached attributes and reactive status rules."""
 import unittest
 
-from src.engine.combat import Actor, Battle
+from src.engine.models import Actor
+from src.engine.battle import Battle
 from src.skills.dsl.book import SkillBook
-from src.skills.dsl.effects import (apply, barrier, buff, delayed, heal, hot, mit, periodic_damage,
-                                   previous_heal_fraction, remove, settle, status)
+from src.skills.dsl.effects import (apply, barrier, buff, delayed, ground_hot, heal, hot, mit, periodic_damage,
+                                   remove, settle, status)
+from src.skills.dsl.formulas import previous_heal_fraction
 from src.skills.dsl.model import CastModifier, Direction, EventKind, HealingModifier, Kind, Mitigation, Target, Trigger
-from src.skills.dsl.triggers import action, action_filter, on, received, status_trigger
+from src.skills.dsl.triggers import action, action_filter, on, received
 
 BOOK = SkillBook("test")
 CURE = BOOK.spell("Cure", heal(100))
@@ -98,6 +100,85 @@ class StatusRulesTests(unittest.TestCase):
         self.assertEqual(t.shield_total, 0)
         self.assertEqual(t.hp, min(1000, 1000-max(0,600-expected)+400))
 
+    def test_conversion_preserves_both_crit_derived_shields(self):
+        b = self.party()
+        a, t = b.actors
+        a.potency, a.crit_multiplier = 1, 1.5
+        t.base_hp = t.max_hp = t.hp = 5000
+        cure = BOOK.spell("Adlo with two shields", heal(300),
+                          barrier("galvanize", previous_heal_fraction(1.8), 30),
+                          barrier("catalyze", previous_heal_fraction(1.8, critical_only=True), 30))
+        b.cast(a, BOOK.ability("ET", buff("et", 15, CastModifier(
+            action_filter(ids=(cure.id,)), convert_barrier=True), stacks=1)))
+        b.prepare_damage(t, 3000)
+        b.cast(a, cure, t, {"critical": True})
+        self.assertEqual([e.amount for _,e in b.events if e.kind is EventKind.HEAL_RESOLVED],
+                         [450, 810, 810])
+        self.assertEqual(t.hp, 4070)
+        self.assertEqual(t.shield_total, 0)
+
+    def test_live_trigger_does_not_inherit_placement_crit(self):
+        b = self.party(crit_rate=0)
+        a, t = b.actors
+        linked = status("live", None, rules=(on(action(hit=True), heal(100)),))
+        b.cast(a, BOOK.ability("Link", apply(linked, Target.SELF)), params={"critical": True})
+        attack = BOOK.skill("Attack", Kind.SPELL, tags=("attack",))
+        for _ in range(3):
+            b.cast(a, attack)
+        b.run(600)
+        self.assertEqual([e.amount for _,e in b.events if e.kind is EventKind.HEAL_RESOLVED],
+                         [200, 200, 200])
+
+    def test_guaranteed_snapshot_crit_survives_expired_cast_modifier(self):
+        b = self.party(crit_rate=0)
+        a,t = b.actors
+        regen = BOOK.spell("Guaranteed Regen",hot("regen",100,5))
+        b.cast(a, BOOK.ability("Recite",buff("recite",1, CastModifier(
+            action_filter(ids=(regen.id,)),force_crit=True),stacks=1)))
+        b.cast(a,regen,t,{"critical":False})
+        self.assertFalse(a.statuses)
+        b.run(4000)
+        self.assertEqual([e.amount for _,e in b.events if e.kind is EventKind.HEAL_RESOLVED],
+                         [int(200*a.crit_multiplier)]*2)
+        self.assertEqual(t.hot_total,200)  # Base, noncritical snapshot total.
+
+    def test_tick_totals_match_individually_rounded_snapshots(self):
+        b = self.party()
+        a,t = b.actors
+        b.cast(t, BOOK.ability("Fractional", hot("one",10.6,5), hot("two",10.6,5)))
+        b.prepare_damage(t, 100, statuses=(periodic_damage(10.6,5000,"dot1"),
+                                          periodic_damage(10.6,5000,"dot2")))
+        self.assertEqual((t.hot_total,t.dot_total),(20,20))
+        b.run(1000)
+        heals = sum(e.amount for time,e in b.events if time==1000 and e.kind is EventKind.HEAL_RESOLVED)
+        damage = sum(e.amount for time,e in b.events if time==1000 and e.kind is EventKind.DAMAGE_RECEIVED)
+        self.assertEqual((heals,damage),(t.hot_total,t.dot_total))
+
+    def test_packet_followups_finish_before_reactions(self):
+        b = self.party()
+        a,t = b.actors
+        snapshots = []
+        followup = status("followup",5)
+        other = status("other",5)
+        def inspect(ctx):
+            snapshots.append(tuple(tuple(sorted(s.spec.id for s in actor.statuses.values()))
+                                   for actor in ctx.battle.actors))
+        reaction = status("react",5,rules=(on(received(),inspect), on(
+            Trigger(EventKind.APPLY,lambda s,e:e.name in ("followup","other")), inspect)))
+        b.cast(a, BOOK.ability("Watch",apply(reaction,Target.SELF)))
+        b.prepare_damage(None,100,statuses=(followup,other))
+        expected = (("followup","other","react"),("followup","other"))
+        self.assertEqual(snapshots,[expected]*5)
+
+    def test_replaced_ground_initial_heal_excludes_own_aura(self):
+        b = self.party()
+        a,t = b.actors
+        ground = BOOK.ability("Ground", ground_hot("field",100,15,HealingModifier(IN,1.1)))
+        b.cast(a, ground)
+        b.cast(a, ground)
+        self.assertEqual([e.amount for _,e in b.events if e.kind is EventKind.HEAL_RESOLVED],
+                         [200,200,200,200])
+
     def test_reactive_delay_and_group_packet(self):
         snapshots = []
         b = self.party(observer=lambda b,e: snapshots.append(tuple(a.hp for a in b.actors)),
@@ -136,7 +217,7 @@ class StatusRulesTests(unittest.TestCase):
         trace = [(e.kind,e.name) for _,e in b.events]
         self.assertEqual(trace, [(EventKind.DAMAGE_RECEIVED,"Damage"),(EventKind.APPLY,"dot"),
                                  (EventKind.APPLY,"debuff")])
-        release = status("release", 10, rules=(on(status_trigger(EventKind.RELEASE),heal(100)),))
+        release = status("release", 10, rules=(on(EventKind.RELEASE,heal(100)),))
         b.cast(a, BOOK.ability("Hold",apply(release,Target.SELF)))
         b.prepare_damage(a,300)
         b.cast(a, BOOK.ability("Release",settle("release")))
@@ -169,7 +250,7 @@ class StatusRulesTests(unittest.TestCase):
         b = self.party(record_events=False)
         a,t = b.actors
         b.prepare_damage(a,900)
-        channel = status("channel",6,rules=(on(status_trigger(EventKind.CHANNEL_TICK),heal(50)),))
+        channel = status("channel",6,rules=(on(EventKind.CHANNEL_TICK,heal(50)),))
         hit = status("hit",10,rules=(on(action(filter=action_filter(kind=Kind.WEAPONSKILL),hit=True),
                                       heal(50),cooldown=1),))
         b.cast(a,BOOK.ability("Channel",apply(channel,Target.SELF),apply(hit,Target.SELF)))

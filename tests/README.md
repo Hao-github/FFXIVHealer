@@ -23,3 +23,9 @@ The standalone DSL/Battle suites (`test_dsl.py`, `test_battle.py`,
 pyecharts. Stage 4 adds status aggregates, ordered shield consumption, shared
 effect settlement and event subscriptions. Actual job catalogs are migrated in
 subsequent stages; these tests use synthetic declarations.
+
+The replacement runtime is split into `engine/models.py` (state and aggregates),
+`engine/context.py` (effect calculation), and `engine/battle.py` (settlement).
+The DSL formulas live in `skills/dsl/formulas.py`. Constant periodic snapshots
+feed both the noncritical totals and individual ticks; dynamic/ground effects
+and critical outcomes are still evaluated independently at execution.
