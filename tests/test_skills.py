@@ -3,7 +3,7 @@ from dataclasses import FrozenInstanceError, replace
 
 from src.engine.combat import Actor, Battle, EventKind
 from src.skills import CATALOG, JOBS
-from src.skills.dsl import heal, skill, SPELL, SELECTED
+from src.skills.dsl import SkillBook, heal, skill, SPELL, SELECTED
 
 def actors(job="whm", hp=100000, potency=10):
     return (Actor("caster",job,hp,potency),Actor("target","war",hp,potency),
@@ -34,6 +34,22 @@ class RegistryTests(unittest.TestCase):
             CATALOG.resolve("whm","war.equilibrium")
         with self.assertRaises(FrozenInstanceError):
             CATALOG.resolve("whm","Cure").name="wrong"
+
+    def test_skillbook_names_and_explicit_keys(self):
+        book = SkillBook("whm")
+        spec = book.spell("Cure II",heal(800),single=True)
+        self.assertEqual(spec.id,"whm.cure_ii")
+        self.assertEqual(spec.cost,"gcd")
+        self.assertIn("single_heal_spell",spec.tags)
+        self.assertEqual(book.ability("Earth's Reply").id,"whm.earths_reply")
+        @book.handler("Renamed Action",key="legacy_key")
+        def unrelated_function_name(ctx):
+            ctx.heal(100)
+        self.assertEqual(unrelated_function_name.id,"whm.legacy_key")
+        self.assertEqual(unrelated_function_name.name,"Renamed Action")
+        self.assertEqual(CATALOG.resolve("pld","Last Bastion").id,"pld.limit_break_3")
+        with self.assertRaises(ValueError):
+            book.ability("")
 
     def test_all_modeled_actions_smoke(self):
         # Each isolated action must be executable without a job-specific runtime.

@@ -1,4 +1,5 @@
 """Python builders compile effects once. No effect interpreter or name reflection."""
+import re
 from functools import partial
 from .model import *
 
@@ -167,5 +168,24 @@ def skill(job, key, name, category, *effects, aliases=(), tags=(), cost=None,
 def ability(job, key, name, *effects, **kwargs):
     return skill(job, key, name, ABILITY, *effects, **kwargs)
 
-def define_skill(job, key, name, category, **kwargs):
-    return partial(skill, job, key, name, category, **kwargs)
+@dataclass(frozen=True, slots=True)
+class SkillBook:
+    """Job-bound declaration helpers; no mutable registry or runtime dispatch."""
+    job: str
+
+    def skill(self, name, category, *effects, key=None, **kwargs):
+        if key is None:
+            key = re.sub(r"[^a-z0-9]+", "_", name.lower().replace("'", "")).strip("_")
+        if not key:
+            raise ValueError("A nonempty skill key is required")
+        return skill(self.job, key, name, category, *effects, **kwargs)
+
+    def ability(self, name, *effects, **kwargs):
+        return self.skill(name, ABILITY, *effects, **kwargs)
+
+    def spell(self, name, *effects, single=False, cost="gcd", tags=(), **kwargs):
+        tags = ("healing_spell", *(("single_heal_spell",) if single else ()), *tags)
+        return self.skill(name, SPELL, *effects, cost=cost, tags=tags, **kwargs)
+
+    def handler(self, name, category=ABILITY, **kwargs):
+        return partial(self.skill, name, category, **kwargs)

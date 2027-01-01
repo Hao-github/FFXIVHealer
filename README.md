@@ -18,10 +18,19 @@ are independent of mutable battle state; the timeline and UI use the catalog.
 - `src/Simulation.py`: existing DataFrame timeline adapter.
 
 ```python
-from src.skills.dsl import skill, heal, hot, ABILITY, SELF
-equilibrium = skill("war", "equilibrium", "Equilibrium", ABILITY,
-                    heal(1200, SELF), hot("equilibrium", 200, 15, SELF))
+from src.skills.dsl import SkillBook, heal, hot, SELF
+war = SkillBook("war")
+equilibrium = war.ability("Equilibrium", heal(1200, SELF),
+                          hot("equilibrium", 200, 15, SELF))
 ```
+
+A SkillBook only binds the job and constructs immutable SkillSpec objects.
+English names supply the default snake_case key; pass `key="existing_key"`
+when renaming an existing action or when the stable ID differs (e.g. tank LB3).
+`book.spell` declares a healing GCD, while `book.skill(name, SPELL, ...)` is the
+general spell builder. `@book.handler(name)` constructs a skill from a custom
+effect without using the Python function name. Registry tuples remain explicit.
+The simulator targets Python 3.13.
 
 No complete damage-action metadata table is maintained. Resolve named healing
 actions with `CATALOG.resolve(job, name)`. For an offensive GCD, use

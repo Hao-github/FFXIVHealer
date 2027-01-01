@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Callable, TYPE_CHECKING, TypeAlias
+from typing import Callable, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from src.engine.combat import Actor, CombatEvent, EffectContext, StatusInstance
@@ -24,7 +24,7 @@ class Target(Enum):
 class Linked:
     key: str
 
-Selector: TypeAlias = Target | Linked
+type Selector = Target | Linked
 
 class Snapshot(Enum):
     LIVE = auto()
@@ -51,8 +51,8 @@ class Direction(Enum):
 
 # Formulas return (potency, fixed HP). Only potency receives healing modifiers.
 # Most skills need a number; rare formulas are ordinary functions.
-Amount: TypeAlias = float | Callable[["EffectContext", "Actor"], tuple[float, float]]
-Effect: TypeAlias = Callable[["EffectContext"], None]
+type Amount = float | Callable[[EffectContext, Actor], tuple[float, float]]
+type Effect = Callable[[EffectContext], None]
 
 @dataclass(frozen=True, slots=True)
 class ActionFilter:
