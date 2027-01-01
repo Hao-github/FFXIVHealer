@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Callable, TYPE_CHECKING
 
+from src.config import HEAL_DELAY_MS
+
 if TYPE_CHECKING:
     from src.engine.combat import Actor, CombatEvent, EffectContext, StatusInstance
 
@@ -141,4 +143,4 @@ class SkillSpec:
     aliases: tuple[str, ...] = ()
     cost: str | None = None  # Evaluation label, not a resource check.
     pet: bool = False
-    heal_delay_ms: int = 600  # Triggered direct healing landing delay.
+    heal_delay_ms: int = HEAL_DELAY_MS  # Triggered direct healing landing delay.

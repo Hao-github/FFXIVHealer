@@ -36,6 +36,14 @@ class RegistryTests(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             CATALOG.resolve("whm","Cure").name="wrong"
 
+    def test_configured_job_defaults(self):
+        tank = CATALOG.job("war")
+        scholar = CATALOG.job("sch")
+        self.assertEqual((tank.physical_defense,tank.magic_defense),(.48,.48))
+        self.assertEqual((scholar.physical_defense,scholar.magic_defense),(.84,.73))
+        self.assertEqual((scholar.gcd_potency,scholar.ether_potency),(295,100))
+        self.assertEqual(CATALOG.resolve("whm","Cure").heal_delay_ms,600)
+
     def test_skillbook_names_and_explicit_keys(self):
         book = SkillBook("whm")
         spec = book.spell("Cure II",heal(800),single=True)
@@ -65,6 +73,12 @@ class RegistryTests(unittest.TestCase):
                                     for _,e in b.events))
 
 class RuleTests(unittest.TestCase):
+    def test_configured_pet_and_critical_multipliers(self):
+        b=Battle(actors("smn"),tick_phase=.5)
+        cast(b,0,"Everlasting Flight","caster",critical=True)
+        b.run(.5)
+        self.assertEqual([v for _,v,_ in heals(b,target="target")],[1520])
+
     def test_global_ticks_shared_between_distinct_hots_and_dot(self):
         b=Battle(actors(),tick_phase=.5)
         cast(b,0,"Regen","target")
@@ -326,13 +340,13 @@ class RuleTests(unittest.TestCase):
         b.schedule_damage(1,"caster",15000)
         cast(b,2,"GCD","caster")
         b.run(12)
-        self.assertTrue(b.actors["caster"].alive)
+        self.assertGreater(b.actors["caster"].hp,0)
         self.assertEqual(b.actors["caster"].hp,10000)
         b=Battle(actors("drk",hp=10000),tick_phase=.5)
         cast(b,0,"Living Dead","caster")
         b.schedule_damage(1,"caster",15000)
         b.run(12)
-        self.assertFalse(b.actors["caster"].alive)
+        self.assertEqual(b.actors["caster"].hp,0)
 
     def test_dance_partner_two_pulses(self):
         b=Battle(actors("dnc"),tick_phase=.5)

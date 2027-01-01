@@ -4,7 +4,7 @@
 
 Every battle samples one 3-second phase shared by ordinary HoT and DoT.
 Natural HP regeneration independently samples one 3-second phase per actor
-(1% of base HP per tick). Negative timeline times are accepted before running;
+(1% of base HP per tick by default; configured in `src/config/combat.toml`). Negative timeline times are accepted before running;
 all phases are anchored to pull at 0 and continue across the countdown.
 Asylum and Sacred Soil heal immediately on placement before granting their own
 aura; subsequent shared ticks refresh its independent 5-second duration.
@@ -77,7 +77,7 @@ independent 15-second shield lifetimes after each refill.
   when its attack lands.
 - Warden's Paean's ward, per-enemy debuff scope, damage transfer, automatic
   fairy summons and full cleansing of arbitrary boss statuses are not modeled.
-  Defense factors and pet coefficients are simplified legacy inputs.
+  Defense factors and pet coefficients are simplified legacy inputs, maintained in `src/config/`.
 - No database/front-end redesign. Old English aliases remain for healing
   actions; unregistered offensive names should be replaced by GCD input.
   `run(step)` remains compatible but does not use fixed-step integration.

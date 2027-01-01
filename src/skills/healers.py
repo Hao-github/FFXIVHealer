@@ -69,7 +69,7 @@ ET_ACTIONS = action_filter(ids=("sch.adloquium","sch.succor","sch.concitation",
 def spread_galvanize(ctx):
     """Copy the selected Galvanize's remaining shield and duration to the party."""
     if (found := ctx.find("galvanize",ctx.selected)) and found.barrier:
-        remaining = (found.expires_at-ctx.now)/1000
+        remaining = (found.expires_at-ctx.battle.now)/1000
         for actor in ctx.targets(PARTY):
             if actor is not ctx.selected:
                 ctx.battle.copy_barrier(ctx,found,actor,remaining)

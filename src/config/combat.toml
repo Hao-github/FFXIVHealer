@@ -1,0 +1,5 @@
+# Global combat defaults; skill-specific potencies, durations and modifiers stay in the DSL.
+crit_multiplier = 1.6
+pet_coefficient = 0.95
+natural_regen_ratio = 0.01
+heal_delay_ms = 600

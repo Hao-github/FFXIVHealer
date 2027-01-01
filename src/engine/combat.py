@@ -12,6 +12,7 @@ from numbers import Real
 from random import Random
 from typing import Callable, NamedTuple
 
+from src.config import CRIT_MULTIPLIER, PET_COEFFICIENT, NATURAL_REGEN_RATIO
 from src.skills.model import *
 from src.skills.dsl import ms
 
@@ -24,8 +25,8 @@ class Actor:
     potency: float  # HP recovered per point of healing potency before modifiers.
     physical_defense: float = 1
     magic_defense: float = 1
-    crit_multiplier: float = 1.6
-    pet_coefficient: float = 0.95
+    crit_multiplier: float = CRIT_MULTIPLIER
+    pet_coefficient: float = PET_COEFFICIENT
     hp: int = field(init=False)
     max_hp: int = field(init=False)
     # Keys are (status ID, source ID); source-independent statuses use an empty source.
@@ -36,14 +37,6 @@ class Actor:
         if self.base_hp <= 0 or not isfinite(self.potency) or self.potency < 0:
             raise ValueError("HP must be positive and healing coefficient nonnegative")
         self.hp = self.max_hp = self.base_hp
-
-    @property
-    def name(self):
-        return self.id
-
-    @property
-    def alive(self):
-        return self.hp > 0
 
     def modifiers(self, kind):
         """Yield matching modifiers with their owning instance and index for stack consumption."""
@@ -109,6 +102,7 @@ class EffectContext:
         """Bind a cast or rule to its actors, optional status/event and realized action parameters."""
         self.battle, self.source, self.selected, self.skill = battle, source, selected, skill
         self.status, self.event, self.params = status, event, params or {}
+        self.holder = status.holder if status else selected
         self.hit_count = 0
         self.last_heals, self._spent = {}, set()
         self._cast_flags = None
@@ -116,14 +110,6 @@ class EffectContext:
         self._delay = skill.heal_delay_ms if event and event.kind not in (
             EventKind.TICK, EventKind.CHANNEL_TICK, EventKind.EXPIRE, EventKind.RELEASE) else 0
         self.cost = skill.cost
-
-    @property
-    def holder(self):
-        return self.status.holder if self.status else self.selected
-
-    @property
-    def now(self):
-        return self.battle.now
 
     def targets(self, selector):
         """Resolve a relative Target or Linked selector to actors."""
@@ -173,7 +159,7 @@ class EffectContext:
     def heal(self, value, actor=None, *, magic=None, tag=None):
         """Evaluate raw healing, remember its uncapped amount and restore now or on landing."""
         actor = actor or self.holder
-        if not actor.alive:
+        if actor.hp <= 0:
             return 0
         raw, critical = self.value(value, actor, magic=magic, tag=tag)
         self.last_heals[actor.id] = (raw, critical)
@@ -257,7 +243,7 @@ class EffectContext:
     def finish(self):
         """Schedule pending reactions and remove exhausted modifier statuses."""
         if self._pending_heals:
-            self.battle._schedule(self.now+self._delay,1,self._land_heals)
+            self.battle._schedule(self.battle.now+self._delay,1,self._land_heals)
         for uid, _ in self._spent:
             inst = self.battle.instances.get(uid)
             if inst and inst.stacks == 0:
@@ -365,7 +351,7 @@ class Battle:
         """Apply the whole damage packet, then attach its DoTs to surviving targets."""
         self._damage_batch((p[:3] for p in packet), damage_type, name, attack_id)
         for actor,_,_,dot in packet:
-            if dot and actor.alive:
+            if dot and actor.hp > 0:
                 self._apply_dot(actor.id,dot[0],ms(dot[1]),*dot[2:])
 
     def schedule_dot(self, time, target, amount, duration, name="DoT", dispellable=False):
@@ -375,7 +361,7 @@ class Battle:
 
     def _apply_dot(self, target, amount, duration, name, dispellable, raw_amount=None):
         """Refresh the target/name DoT and schedule its millisecond expiration."""
-        if not self.actors[target].alive or duration <= 0:
+        if self.actors[target].hp <= 0 or duration <= 0:
             return
         key = (target,name)
         expires = self.now+duration
@@ -427,7 +413,7 @@ class Battle:
         source = self.actors[source_id]
         target = self.actors[target_id or source_id]
         params = params or {}
-        if not source.alive or not params.get("success", True):
+        if source.hp <= 0 or not params.get("success", True):
             return
         ctx = EffectContext(self,source,target,skill,params=params)
         hits = 0
@@ -485,9 +471,9 @@ class Battle:
             self._draining = False
 
     def _regen(self, actor):
-        """Restore 1% of base HP on this actor's independent recovery phase."""
-        if actor.alive and actor.hp < actor.max_hp:
-            raw = int(actor.base_hp*.01)
+        """Restore the configured fraction of base HP on this actor's independent recovery phase."""
+        if 0 < actor.hp < actor.max_hp:
+            raw = int(actor.base_hp*NATURAL_REGEN_RATIO)
             before = actor.hp
             actor.hp = min(actor.max_hp,actor.hp+raw)
             self._publish(EventKind.HEAL_RESOLVED,actor,actor,amount=raw,
@@ -517,7 +503,7 @@ class Battle:
 
     def _fire(self, inst, event):
         """Evaluate matching rules, cooldowns and stack costs before executing effects."""
-        if inst.uid not in self.instances or not inst.holder.alive:
+        if inst.uid not in self.instances or inst.holder.hp <= 0:
             return
         for i, rule in enumerate(inst.spec.rules):
             if inst.uid not in self.instances:
@@ -545,7 +531,7 @@ class Battle:
 
     def _restore(self, ctx, target, amount, *, direct=False):
         """Cap raw recovery at current maximum HP and publish heal/HP-change events."""
-        if not target.alive or amount <= 0:
+        if target.hp <= 0 or amount <= 0:
             return
         before = target.hp
         target.hp = min(target.max_hp,target.hp+amount)
@@ -561,7 +547,7 @@ class Battle:
 
     def _apply(self, ctx, spec, target, *, barrier_override=None, duration_override=None):
         """Resolve shield conflicts, create a status instance, snapshot modifiers and subscribe rules."""
-        if not target.alive:
+        if target.hp <= 0:
             return
         key = self._key(spec,ctx.source)
         value = 0
@@ -668,7 +654,7 @@ class Battle:
         targets = self.actors.values() if target_id is None else (self.actors[target_id],)
         attack_id = None if damage_type == "dot" else next(self._ids)
         packet = [(a,amount,self._mitigated(a,amount,damage_type,attack_id=attack_id))
-                  for a in targets if a.alive]
+                  for a in targets if a.hp > 0]
         self._damage_batch(packet,damage_type,name,attack_id)
 
     def _damage_batch(self, packet, damage_type, name, attack_id):
@@ -676,7 +662,7 @@ class Battle:
         """Consume shields and update all targets before dispatching damage-triggered recovery."""
         results, broken = [], []
         for target, raw, amount in packet:
-            if not target.alive:
+            if target.hp <= 0:
                 continue
             incoming = remaining = max(0,int(amount))
             # Status dict insertion order is shield application order.
@@ -718,6 +704,6 @@ class Battle:
             if not inst.barrier:
                 self._remove(inst)
         for event in results:
-            if not event.target.alive:
+            if event.target.hp <= 0:
                 self._clear_dead(event.target)
         self._drain()

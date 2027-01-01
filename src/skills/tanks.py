@@ -91,7 +91,7 @@ def walking_recovered(ctx):
         return
     ctx.status.stored += ctx.event.amount or 0
     if ctx.status.stored >= ctx.holder.max_hp:
-        remaining = max(0,(ctx.status.expires_at-ctx.now)/1000)
+        remaining = max(0,(ctx.status.expires_at-ctx.battle.now)/1000)
         ctx.execute(apply(status("undead_rebirth",remaining,hp_floor=1),SELF),remove())
 
 def abyssal_drain(ctx):

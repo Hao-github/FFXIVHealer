@@ -19,7 +19,7 @@ class Evaluation:
                 self.gcd_cost+=potency*event.actor.potency
             if job.role!="healer" and event.skill.effects:
                 self.cooperation+=1
-        if event.kind is EventKind.DAMAGE_RECEIVED and event.target and not event.target.alive:
+        if event.kind is EventKind.DAMAGE_RECEIVED and event.target and event.target.hp <= 0:
             self.warning_danger(event.target,time)
 
     def warning_danger(self,player,time):

@@ -1,10 +1,12 @@
 """Read-only job and skill catalog; indexes stable IDs, aliases.
 Upper layers resolve definitions here rather than encoding job-specific behavior."""
+import csv
 from dataclasses import dataclass
 from functools import lru_cache
 from types import MappingProxyType
 import re
 
+from src.config import CONFIG_DIR
 from .model import Kind, SkillSpec
 from .dsl import skill
 from .healers import SKILLS as HEALER_SKILLS
@@ -24,33 +26,15 @@ class JobSpec:
     role: str
     physical_defense: float
     magic_defense: float
-    gcd_potency: int = 0
-    ether_potency: int = 0
+    gcd_potency: int
+    ether_potency: int
 
-# Preserve the old simulator's effective defence factors as configurable defaults.
-JOBS = (
-    JobSpec("pld","Paladin","tank",.48,.48),
-    JobSpec("war","Warrior","tank",.48,.48),
-    JobSpec("drk","DarkKnight","tank",.48,.48),
-    JobSpec("gnb","GunBreaker","tank",.48,.48),
-    JobSpec("whm","WhiteMage","healer",.84,.73,310),
-    JobSpec("sch","Scholar","healer",.84,.73,295,100),
-    JobSpec("ast","Astrologian","healer",.84,.73,250),
-    JobSpec("sge","Sage","healer",.84,.73,330),
-    JobSpec("mnk","Monk","melee",.78,.78),
-    JobSpec("drg","Dragoon","melee",.73,.78),
-    JobSpec("nin","Ninja","melee",.78,.78),
-    JobSpec("sam","Samurai","melee",.78,.78),
-    JobSpec("rpr","Reaper","melee",.73,.78),
-    JobSpec("vpr","Viper","melee",.78,.78),
-    JobSpec("brd","Bard","ranged",.78,.78),
-    JobSpec("mch","Machinist","ranged",.78,.78),
-    JobSpec("dnc","Dancer","ranged",.78,.78),
-    JobSpec("blm","BlackMage","caster",.84,.73),
-    JobSpec("smn","Summoner","caster",.84,.73),
-    JobSpec("rdm","RedMage","caster",.84,.73),
-    JobSpec("pct","Pictomancer","caster",.84,.73),
-)
+# Job-specific defaults are maintained in the configuration table.
+with (CONFIG_DIR / "jobs.csv").open(encoding="utf-8", newline="") as file:
+    JOBS = tuple(JobSpec(row["id"], row["name"], row["role"],
+                         float(row["physical_defense"]), float(row["magic_defense"]),
+                         int(row["gcd_potency"]), int(row["ether_potency"]))
+                 for row in csv.DictReader(file))
 _JOB_LOOKUP=MappingProxyType({**{normalize(key):j for j in JOBS for key in (j.id,j.name)},
                             "astrolian":next(j for j in JOBS if j.id=="ast")})
 

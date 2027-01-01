@@ -56,7 +56,7 @@ def improvisation(ctx):
 
 def improvised_barrier(ctx):
     """Compute shield ratio from elapsed three-second rhythm stacks."""
-    stacks=min(4,(ctx.now-ctx.status.applied_at)//3000)
+    stacks=min(4,(ctx.battle.now-ctx.status.applied_at)//3000)
     ratio=(.05,.06,.07,.08,.10)[stacks]
     ctx.execute(barrier("improvised_finish",max_hp_fraction(ratio),30,PARTY))
 

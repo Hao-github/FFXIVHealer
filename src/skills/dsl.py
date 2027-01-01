@@ -2,6 +2,7 @@
 The builders compile ordinary callables; Combat invokes them without a DSL interpreter."""
 import re
 from functools import partial
+from src.config import HEAL_DELAY_MS
 from .model import *
 
 SELF, SELECTED, HOLDER, PARTY = Target.SELF, Target.SELECTED, Target.HOLDER, Target.PARTY
@@ -123,7 +124,7 @@ def ground_hot(id, potency, duration, modifier):
     aura = status(f"{id}_aura",5,modifiers=(modifier,))
     effects = (heal(potency,HOLDER),apply(aura,HOLDER))
     def pulse(ctx):
-        if ctx.now > ctx.status.applied_at:
+        if ctx.battle.now > ctx.status.applied_at:
             ctx.execute(*effects)
     field = status(id,duration,snapshot=Snapshot.SOURCE,rules=(on(tick(),pulse),))
     initial = (heal(potency,PARTY),apply(field,PARTY),apply(aura,PARTY))
@@ -192,7 +193,7 @@ def previous_heal_fraction(fraction, critical_only=False):
     return value
 
 def skill(job, key, name, category, *effects, aliases=(), tags=(), cost=None,
-          pet=False, heal_delay=.6):
+          pet=False, heal_delay=HEAL_DELAY_MS/1000):
     """Build a stable job.key action; heal_delay is seconds for triggered direct recovery."""
     if heal_delay < 0:
         raise ValueError("Healing delay cannot be negative")

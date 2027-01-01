@@ -19,6 +19,9 @@ flowchart TB
         D["dsl.py<br/>Effect builders"]
         J["healers.py · tanks.py · dps.py<br/>Job declarations"]
         R["registry.py<br/>Catalog"]
+        C["config/jobs.csv · combat.toml"]
+        C --> R
+        C --> M
         M --> D --> J --> R
     end
     subgraph Runtime["Runtime"]
@@ -34,6 +37,7 @@ flowchart TB
     UI1 -->|"Role and encounter timelines"| S
     R -->|"Resolved SkillSpec / job defaults"| S
     M -->|"Definition types"| B
+    C -->|"Combat defaults"| B
     S --> O
     S --> E
     O --> UI1
@@ -42,6 +46,7 @@ flowchart TB
 - **Model:** immutable definitions; never stores current HP, status stacks or time.
 - **DSL:** constructs callables once when definitions are imported; no runtime
   parser, reflection, or job-specific dispatcher.
+- **Configuration:** job defense/evaluation defaults live in `src/config/jobs.csv`; global combat defaults in `src/config/combat.toml`. Loaded once, outside the battle loop.
 - **Catalog:** indexes stable IDs and aliases; consumes already resolved actions. Skill execution is independent of the catalog.
 - **Combat:** sole owner of battle state and settlement; no input tables or charts.
 - **Simulation:** translates legacy DataFrame inputs into battle events. It makes
@@ -81,7 +86,7 @@ flowchart LR
 A status has a stable definition ID, a unique runtime instance ID, a source
 and a holder. The source casts the skill; the holder owns the status.
 The selected actor is the explicit target of the original cast. A rule can
-therefore target self, selected actor, holder, event target, party or a linked
+therefore target self, selected actor, holder, party or a linked
 actor without knowing any job names.
 
 ## 3. Discrete event loop
@@ -149,6 +154,7 @@ a new interactive frontend is not part of this refactor.
 
 | Change | Layer |
 |---|---|
+| Job defense or evaluation potency; global combat defaults | `src/config/` |
 | Potency, duration, target, existing trigger or modifier | Job declaration |
 | New composition of existing mechanisms | DSL helper or a job-local effect |
 | New shared settlement rule not expressible in the DSL | Model / Combat, DSL and tests |

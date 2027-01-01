@@ -36,7 +36,11 @@ output, evaluation = (Simulation(players, seed=42)
 Times are seconds or signed `mm:ss.sss` strings relative to pull; for example
 `-00:05.000`. Internally Battle uses integer milliseconds. Healing `potency`
 is the actor's coefficient per potency point. Defense factors are remaining
-damage multipliers.
+damage multipliers. Edit `src/config/jobs.csv` for job defaults and evaluation
+potency costs, or `src/config/combat.toml` for critical, pet, natural recovery
+and default reactive healing delay values. Restart the process after editing
+configuration; individual skill delay overrides and actor-level coefficients
+remain supported by the engine.
 
 `extra_info` is a JSON object or dict, e.g.
 `{"type":"Dot","name":"bleed","duration":9,"value":2500}`.
