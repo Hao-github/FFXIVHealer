@@ -190,11 +190,11 @@ def collective(ctx):
     pulses = (mit("collective_unconscious",10,.9,PARTY),hot("wheel_of_fortune",100,15,PARTY))
     ctx.execute(*pulses)
     if duration:
-        ctx.execute(apply(status("collective_channel",duration,display=False,rules=(
+        ctx.apply(status("collective_channel",duration,display=False,rules=(
             on(channel_tick(),*pulses),
             on(Trigger(EventKind.ACTION_RESOLVED,lambda s,e: e.actor is s.source
                        and e.skill.id!="ast.collective_unconscious"),remove(),once=True),
-        )),SELF))
+        )),ctx.source)
 
 def horoscope(ctx):
     """Place Horoscope or settle its existing normal/enhanced statuses."""

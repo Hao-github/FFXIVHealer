@@ -19,21 +19,18 @@ SHARED = tuple(book.ability("Second Wind",heal(800,SELF))
 
 def earth_reply(ctx):
     """Consume Earth Rumination and heal based on the active resolve status."""
-    if not ctx.find("earths_rumination",ctx.source):
-        return
-    potency = 500 if ctx.find("earths_resolve",ctx.source) else 300
-    ctx.heal(potency,ctx.source)
-    for actor in ctx.targets(PARTY):
-        if actor is not ctx.source:
-            ctx.heal(potency,actor)
-    ctx.execute(remove("earths_rumination",SELF))
+    if rumination := ctx.find("earths_rumination",ctx.source):
+        potency = 500 if ctx.find("earths_resolve",ctx.source) else 300
+        ctx.execute(heal(potency,PARTY))
+        ctx.discard(rumination)
 
 def dance_waltz(ctx):
     """Heal around the dancer and, if linked, the partner under the range assumption."""
-    ctx.execute(heal(300,PARTY))
+    pulse = heal(300,PARTY)
+    ctx.execute(pulse)
     # In the no-position model both centres cover the party independently.
     if ctx.targets(Linked("dance_partner")):
-        ctx.execute(heal(300,PARTY))
+        ctx.execute(pulse)
 
 def improvisation(ctx):
     """Start periodic HoT refresh and channel state; duration controls planned release."""
@@ -43,12 +40,12 @@ def improvisation(ctx):
     ctx.execute(pulse)
     # Explicit duration denotes a planned finish. Another action cancels it.
     triggers = (release(),) if requested is None else (release(),expire())
-    ctx.execute(apply(status("rising_rhythm",duration,rules=(
+    ctx.apply(status("rising_rhythm",duration,rules=(
         on(channel_tick(),pulse),
         on(triggers,improvised_barrier,once=True),
         on(Trigger(EventKind.ACTION_RESOLVED,lambda s,e: e.actor is s.source
                    and e.skill.id not in ("dnc.improvisation","dnc.improvised_finish")),remove(),once=True),
-    )),SELF))
+    )),ctx.source)
 
 def improvised_barrier(ctx):
     """Compute shield ratio from elapsed three-second rhythm stacks."""
