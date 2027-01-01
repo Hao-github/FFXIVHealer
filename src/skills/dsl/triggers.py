@@ -41,5 +41,9 @@ def hp_below(threshold, *, inclusive=True):
     def below(s,e):
         ratio = (e.hp_after/e.max_hp if e.hp_after is not None else s.holder.hp/s.holder.max_hp)
         return ratio <= threshold if inclusive else ratio < threshold
-    return (Trigger(EventKind.HP_CHANGED, lambda s,e: e.target is s.holder and below(s,e)),
+    def changed(s,e):
+        return e.target is s.holder and below(s,e)
+    return (Trigger(EventKind.DAMAGE_RECEIVED, changed),
+            Trigger(EventKind.HEAL_RESOLVED, lambda s,e: e.effective > 0 and changed(s,e)),
+            Trigger(EventKind.HP_CHANGED, changed),
             Trigger(EventKind.APPLY, lambda s,e: e.status_uid == s.uid and below(s,e)))
