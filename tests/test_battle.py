@@ -21,7 +21,8 @@ CLEANSE = BOOK.ability("Cleanse", cleanse())
 def periodic_damage(battle, actor, amount, duration, dispellable=False):
     # Test a periodic state directly, with exactly the same apply/expiry path as HoT.
     rule = on(status_trigger(EventKind.TICK),
-              lambda ctx: ctx.battle.damage(ctx.holder, amount, "dot", "DoT"))
+              lambda ctx: ctx.battle.resolve_hp(((ctx.holder, -amount, amount),),
+                                               damage_type="dot", name="DoT"))
     battle.apply(status("DoT", duration/1000, rules=(rule,), dispellable=dispellable, periodic="damage"), actor)
 
 
@@ -35,20 +36,20 @@ class BattleTests(unittest.TestCase):
         battle = self.make_party(start=-5000, tick_phase=0)
         a, b = battle.actors
         battle.schedule(-2000, battle.cast, a, CURE, b)
-        battle.schedule(-5000, battle.damage, b, 400)
-        battle.schedule(0, battle.damage, b, 100)
+        battle.schedule(-5000, battle.prepare_damage, b, 400)
+        battle.schedule(0, battle.prepare_damage, b, 100)
         battle.schedule(0, battle.cast, a, CURE, b)
         battle.run(0)
         self.assertEqual(b.hp, 900)
         self.assertEqual([t for t, e in battle.events if e.kind is EventKind.HEAL_RESOLVED],
                          [-2000, 0])
         with self.assertRaises(ValueError):
-            battle.schedule(-1000, battle.damage, b, 1)
+            battle.schedule(-1000, battle.prepare_damage, b, 1)
 
     def test_damage_snapshot_and_dot(self):
         battle = self.make_party(tick_phase=1000)
         a, _ = battle.actors
-        battle.schedule(0, partial(battle.damage, a, 200, delay=2000,
+        battle.schedule(0, partial(battle.prepare_damage, a, 200, delay=2000,
                                    dot=(60, 5000, "DoT", False)))
         battle.run(0)
         a.magic_defense = 1
@@ -58,6 +59,18 @@ class BattleTests(unittest.TestCase):
         damage = [(t,e.amount,e.raw_amount) for t,e in battle.events
                   if e.kind is EventKind.DAMAGE_RECEIVED]
         self.assertEqual(damage, [(2000,100,200), (4000,30,60)])
+
+    def test_delayed_damage_without_status_uses_prepared_value(self):
+        battle = self.make_party(tick_phase=1000)
+        a, _ = battle.actors
+        battle.prepare_damage(a, 200, delay=2000)
+        self.assertEqual(a.hp, 1000)
+        a.magic_defense = 1
+        battle.run(2000)
+        self.assertEqual(a.hp, 900)
+        t, event = battle.events[-1]
+        self.assertEqual((t, event.kind, event.amount, event.raw_amount, event.reduced_pct),
+                         (2000, EventKind.DAMAGE_RECEIVED, 100, 200, .5))
 
     def test_dot_refresh_expiry_and_cleanse(self):
         battle = self.make_party(tick_phase=0)
@@ -84,18 +97,18 @@ class BattleTests(unittest.TestCase):
     def test_equal_time_queued_impact_vs_immediate(self):
         battle = self.make_party(tick_phase=1)
         a, b = battle.actors
-        battle.schedule(0, partial(battle.damage, b, 400, delay=0))
+        battle.schedule(0, partial(battle.prepare_damage, b, 400, delay=0))
         battle.schedule(0, battle.cast, a, CURE, b)
         battle.run(0)
         # Explicit zero delay still prepares and queues impact after existing actions.
         self.assertEqual(b.hp, 600)
-        battle.damage(b, 100)
+        battle.prepare_damage(b, 100)
         self.assertEqual(b.hp, 500)
 
     def test_regen_independent_and_split_runs(self):
         def scenario():
             battle = self.make_party(start=-4000, seed=42, natural_regen=True)
-            battle.schedule(-4000, battle.damage, None, 400)
+            battle.schedule(-4000, battle.prepare_damage, None, 400)
             return battle
         whole = scenario()
         split = scenario()
@@ -119,7 +132,7 @@ class BattleTests(unittest.TestCase):
         a, b = battle.actors
         skill = BOOK.ability("Pet", heal(100), heal(previous_heal_fraction(.5)),
                              heal(max_hp_fraction(.1)), pet=True)
-        battle.damage(b, 600)
+        battle.prepare_damage(b, 600)
         battle.cast(a, skill, b, {"critical": True})
         heals = [e.amount for _,e in battle.events if e.kind is EventKind.HEAL_RESOLVED]
         self.assertEqual(heals, [270,135,100])
@@ -169,7 +182,7 @@ class BattleTests(unittest.TestCase):
             tuple(a.hp for a in b.actors)), observe_kinds={EventKind.DAMAGE_RECEIVED})
         a, b = battle.actors
         battle.schedule(0, periodic_damage, battle, b, 50, 12000)
-        battle.schedule(0, battle.damage, None, 1200)
+        battle.schedule(0, battle.prepare_damage, None, 1200)
         battle.schedule(1000, battle.cast, a, PARTY)
         battle.run(12000)
         self.assertEqual(snapshots, [(400,0),(400,0)])
@@ -180,7 +193,7 @@ class BattleTests(unittest.TestCase):
     def test_link_and_hit_events(self):
         battle = self.make_party()
         a, b = battle.actors
-        battle.damage(b, 400)
+        battle.prepare_damage(b, 400)
         battle.cast(a, BOOK.ability("Link", bind_link("partner")), b)
         self.assertIs(a.links["partner"], b)
         battle.cast(a, BOOK.ability("Linked heal", heal(100, Linked("partner"))))
@@ -195,7 +208,7 @@ class BattleTests(unittest.TestCase):
         def scenario(**kwargs):
             battle = self.make_party(start=-3000, seed=42, natural_regen=True, **kwargs)
             a, b = battle.actors
-            battle.schedule(-3000, battle.damage, None, 700)
+            battle.schedule(-3000, battle.prepare_damage, None, 700)
             battle.schedule(0, battle.cast, a, PARTY)
             battle.schedule(1000, periodic_damage, battle, b, 40, 7000)
             return battle.run(10000)

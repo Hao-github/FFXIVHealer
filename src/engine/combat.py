@@ -5,6 +5,7 @@ Own ordinary status lifetime and shared periodic rules; other reactions follow s
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import partial
 from heapq import heappop, heappush
 from itertools import count
 from math import prod
@@ -260,39 +261,43 @@ class Battle:
         if 0 < actor.hp < actor.max_hp:
             self.resolve_hp(((actor, amount, None),), source=actor, name="naturalHeal")
 
-    def damage(self, target, amount, damage_type="magic", name="Damage", *, delay=None, dot=None):
-        """Prepare damage now. None means land immediately; an explicit delay queues impact.
+    def prepare_damage(self, target, amount, damage_type="magic", name="Damage", *, delay=None, dot=None):
+        """Snapshot raw damage now and settle immediately or at the specified landing time.
 
         Target is an Actor or None (party). Optional DoT is (raw amount, duration_ms,
-        name, dispellable). Both damage amounts snapshot defense at preparation.
+        name, dispellable). Its signed HP delta is already resolved before attachment.
         """
         targets = self.actors if target is None else (target,)
-        packet = []
+        changes, attachments = [], []
         for actor in targets:
             factor = 1 if damage_type == "dot" else (
                 actor.magic_defense if damage_type == "magic" else actor.physical_defense)
-            prepared_dot = None
+            changes.append((actor, -max(0, amount*factor), amount))
             if dot is not None:
                 value, duration, dot_name, dispellable = dot
-                # The packet snapshots damage before landing; the attached effect is an ordinary state.
-                def pulse(ctx, raw=value, reduced=value*factor, name=dot_name):
-                    ctx.battle._impact(((ctx.holder, raw, reduced, None),), "dot", name)
-                prepared_dot = StatusSpec(dot_name, duration,
+
+                def pulse(ctx, raw=value, delta=-max(0, value*factor), name=dot_name):
+                    ctx.battle.resolve_hp(((ctx.holder, delta, raw),), damage_type="dot", name=name)
+
+                spec = StatusSpec(dot_name, duration,
                     rules=(Rule((Trigger(EventKind.TICK),), (pulse,)),),
                     source_independent=True, dispellable=dispellable, periodic="damage")
-            packet.append((actor, amount, amount*factor, prepared_dot))
-        if delay is None:
-            self._impact(packet, damage_type, name)
-        else:
-            self.schedule(self.now+delay, self._impact, packet, damage_type, name)
+                attachments.append((actor, spec))
 
-    def _impact(self, packet, damage_type, name):
-        """Settle every target before dispatching damage events; then attach prepared DoTs."""
-        self.resolve_hp(((actor, -max(0, amount), raw) for actor, raw, amount, _ in packet),
-                        damage_type=damage_type, name=name)
-        for actor, _, _, dot in packet:
-            if dot is not None and actor.hp > 0:
-                self.apply(dot, actor)
+        # Ordinary damage needs no landing wrapper; only a packet carrying status
+        # effects has extra work after all HP changes and their events settle.
+        settle = partial(self.resolve_hp, changes, damage_type=damage_type, name=name)
+        if attachments:
+            def land():
+                settle()
+                for actor, spec in attachments:
+                    self.apply(spec, actor)
+        else:
+            land = settle
+        if delay is None:
+            land()
+        else:
+            self.schedule(self.now+delay, land)
 
     def apply(self, spec, holder, ctx=None):
         """Apply or refresh any status, snapshot its coefficients, and register its Tick rules."""
