@@ -80,6 +80,50 @@ class RuleTests(unittest.TestCase):
         b.run(.5)
         self.assertEqual([v for _,v,_ in heals(b,target="target")],[1520])
 
+    def test_random_critical_heals_and_ticks_are_seeded(self):
+        def simulate(rate, *, preview=False):
+            observed=[]
+            def observe(b,e):
+                observed.append((b.now,e.target.id,e.amount))
+            b=Battle(actors("whm"),seed=42,crit_rate=rate,natural_regen=True,
+                     record_events=not preview,observer=observe,
+                     observe_kinds=(EventKind.HEAL_RESOLVED,))
+            for t in range(4):
+                cast(b,t,"Medica")
+            for t in range(4,7):
+                cast(b,t,"Regen",("caster","target","other")[t-4])
+            b.run(25)
+            return observed,b.tick_phase,b.regen_phases
+
+        conservative=simulate(0)
+        random=simulate(.5)
+        self.assertEqual(random,simulate(.5,preview=True))
+        self.assertEqual(random,simulate(.5))
+        self.assertEqual(random[1:],conservative[1:])
+        self.assertEqual({v for _,_,v in conservative[0]},{4000,2500})
+        self.assertEqual({v for _,_,v in random[0]},{4000,6400,2500})
+        # A single AoE and an individual HoT can contain independent crit outcomes.
+        self.assertTrue(any(len({v for t,_,v in random[0] if t==time})>1
+                            for time in range(0,4000,1000)))
+        self.assertEqual({v for t,a,v in random[0] if a=="target" and t>6000},{2500,4000})
+
+    def test_critical_override_and_pure_shields(self):
+        b=Battle(actors("whm"),seed=1,crit_rate=1,tick_phase=.5)
+        cast(b,0,"Divine Benison")
+        cast(b,1,"Cure",critical=False)
+        cast(b,2,"Cure")
+        cast(b,3,"Regen",critical=False)
+        b.run(4)
+        self.assertEqual(b.actors["target"].statuses["divine_benison","caster"].barrier,5000)
+        self.assertEqual([v for _,v,_ in heals(b,target="target")],[5000,8000,2500])
+
+    def test_forced_critical_beats_manual_noncritical(self):
+        b=Battle(actors("sch"),seed=1,crit_rate=0,tick_phase=.5)
+        cast(b,0,"Recitation","caster")
+        cast(b,1,"Adloquium",critical=False)
+        b.run(1)
+        self.assertEqual(b.actors["target"].statuses["catalyze","caster"].barrier,8640)
+
     def test_essential_dignity_hp_scaling(self):
         for hp, expected in ((100000,4000),(65000,6500),(30000,9000),(10000,9000)):
             with self.subTest(hp=hp):
@@ -274,6 +318,39 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(heals(b,target="target"),[(2600,12800,"sch.excogitation")])
         e=next(e for _,e in b.events if e.kind is EventKind.ACTION_RESOLVED and e.skill.id=="sch.excogitation")
         self.assertIsNone(e.cost)
+
+    def test_catalyze_inherits_healing_magic_bonus(self):
+        b=Battle(actors("sch"),tick_phase=.5)
+        cast(b,0,"Dissipation","caster")
+        cast(b,1,"Recitation","caster")
+        cast(b,2,"Adloquium")
+        b.run(2)
+        self.assertEqual(heals(b,target="target"),[(2000,5760,"sch.adloquium")])
+        shields=b.actors["target"].statuses
+        self.assertEqual(shields["galvanize","caster"].barrier,10368)
+        self.assertEqual(shields["catalyze","caster"].barrier,10368)
+
+    def test_seraphism_spells_do_not_consume_recitation(self):
+        b=Battle(actors("sch"),tick_phase=.5)
+        cast(b,0,"Seraphism","caster")
+        cast(b,10,"Recitation","caster")
+        cast(b,11,"Manifestation")
+        b.run(11)
+        caster=b.actors["caster"]
+        shields=b.actors["target"].statuses
+        self.assertEqual(shields["galvanize","caster"].barrier,6480)
+        self.assertNotIn(("catalyze","caster"),shields)
+        self.assertIn(("recitation","caster"),caster.statuses)
+        cast(b,12,"Accession")
+        cast(b,13,"Manifestation",critical=True)
+        b.run(13)
+        self.assertEqual(shields["galvanize","caster"].barrier,10368)
+        self.assertEqual(shields["catalyze","caster"].barrier,10368)
+        self.assertIn(("recitation","caster"),caster.statuses)
+        cast(b,21,"Adloquium","other")
+        b.run(21)
+        self.assertNotIn(("recitation","caster"),caster.statuses)
+        self.assertEqual(b.actors["other"].statuses["catalyze","caster"].barrier,8640)
 
     def test_emergency_tactics_and_critical_barrier(self):
         b=Battle(actors("sch"),tick_phase=.5)

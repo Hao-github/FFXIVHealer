@@ -50,7 +50,17 @@ DoT value is per tick, with mitigation snapshotted at preparation.
 integer, not a list of damage amounts. These describe the realized cast.
 The input must already be valid and use the actual resolved skill IDs or names.
 
-`seed` makes both types of random phase reproducible. `tick_phase` optionally
+By default `crit_rate=0.0` disables natural critical heals, while guaranteed
+critical effects (such as Recitation) still apply. To simulate random
+critical heals, pass e.g. `Simulation(players, seed=42, crit_rate=0.2)`
+or `Battle(actors, seed=42, crit_rate=0.2)`; this uses a 20% probability
+for eligible healing. The rate is a battle-wide input, not a claimed
+character stat. A supplied timeline `critical=True/False` overrides
+the natural roll, but does not override guaranteed critical effects.
+
+`seed` makes both types of random phase and critical rolls reproducible.
+The critical RNG stream is independent of the random phase stream.
+`tick_phase` optionally
 fixes the shared HoT/DoT phase in seconds (0 inclusive, 3 exclusive); actor
 recovery phases are sampled separately. `run(until=...)` selects the horizon;
 the default Simulation horizon is the latest input or damage/DoT endpoint,

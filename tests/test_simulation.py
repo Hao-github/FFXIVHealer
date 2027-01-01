@@ -41,6 +41,14 @@ class SimulationTests(unittest.TestCase):
         self.assertTrue(any("bleed" in s.player_info["H1"]["extra"] for s in output.snapshot_list))
         self.assertNotIn("bleed",output.snapshot_list[-1].player_info["H1"]["extra"])
 
+    def test_simulation_forwards_critical_rate(self):
+        players=pd.DataFrame([dict(name="H1",job="WhiteMage",hp=100000,potency=10)])
+        healing=pd.DataFrame([dict(time=0,name="Cure",user="H1")])
+        sim=Simulation(players,seed=1,crit_rate=1).add_healing_timeline(healing)
+        sim.run()
+        self.assertEqual([e.amount for _,e in sim.battle.events
+                          if e.kind is EventKind.HEAL_RESOLVED],[8000])
+
     def test_unknown_skill_is_explicit(self):
         sim=Simulation(pd.DataFrame([dict(name="H1",job="WhiteMage",hp=1000,potency=1)]))
         with self.assertRaisesRegex(ValueError,"Unknown skill"):

@@ -46,6 +46,24 @@ HoT snapshots use the status snapshot policy; rare delayed calculations stay
 in skill-local functions. Haima/Panhaima use a 15-second stack window and
 independent 15-second shield lifetimes after each refill.
 
+### Critical healing
+
+`crit_rate=0.0` (default) suppresses natural critical healing for conservative
+planning. A rate between zero and one enables independent rolls for each
+eligible potency-based heal, including each AoE recipient and HoT tick.
+The battle seed fixes a separate critical RNG stream without changing
+the HoT/DoT and natural regeneration phases. Explicit action `critical`
+flags override natural rolls; guaranteed critical effects take precedence.
+Snapshot statuses retain forced/manual outcomes but otherwise roll when
+their healing is calculated. Fixed-HP recovery and standalone shields do
+not roll independently, and shields derived from a heal use its actual
+uncapped result (including critical multiplier and healing modifiers).
+
+Scholar's Galvanize and Catalyze both inherit healing-magic amplification.
+Recitation does not affect or get consumed by Manifestation or Accession;
+Manifestation can still naturally crit and generate Catalyze.
+See the [Scholar job guide](https://na.finalfantasyxiv.com/jobguide/scholar/).
+
 ### Shield ordering and replacement
 
 `src/config/shields.csv` is keyed by shield status ID rather than action ID.
