@@ -1,5 +1,5 @@
 """Event-driven HP simulation: actor state, event queue, server ticks and settlement.
-Public scheduling uses seconds; the internal clock uses integer milliseconds.
+All runtime times are integer milliseconds; the input layer converts seconds.
 Status effects and reactive combat mechanics are added separately.
 """
 from __future__ import annotations
@@ -7,13 +7,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from heapq import heappop, heappush
 from itertools import count
-from math import isfinite
-from numbers import Real
 from random import Random
 from typing import NamedTuple
 
 from src.config import CRIT_MULTIPLIER, PET_COEFFICIENT
-from src.skills.dsl import ms
 from src.skills.dsl.model import EventKind, Linked, SkillSpec, Target
 
 
@@ -30,11 +27,9 @@ class Actor:
     pet_coefficient: float = PET_COEFFICIENT
     hp: int = field(init=False)
     max_hp: int = field(init=False)
-    links: dict[str, str] = field(default_factory=dict)
+    links: dict[str, Actor] = field(default_factory=dict)
 
     def __post_init__(self):
-        if self.base_hp <= 0 or not isfinite(self.potency) or self.potency < 0:
-            raise ValueError("HP must be positive and healing coefficient nonnegative")
         self.hp = self.max_hp = self.base_hp
 
 
@@ -70,7 +65,7 @@ class EffectContext:
     def targets(self, selector):
         """Resolve a relative Target or Linked selector to actors."""
         if selector is Target.PARTY:
-            return tuple(self.battle.actors.values())
+            return self.battle.actors
         if selector is Target.SELF:
             actor = self.source
         elif selector is Target.SELECTED:
@@ -78,7 +73,7 @@ class EffectContext:
         elif selector is Target.HOLDER:
             actor = self.holder
         elif isinstance(selector, Linked):
-            actor = self.battle.actors.get(self.source.links.get(selector.key))
+            actor = self.source.links.get(selector.key)
         else:
             raise KeyError(selector)
         return (actor,) if actor else ()
@@ -112,235 +107,170 @@ class EffectContext:
 
 
 class Battle:
-    """Own actors and a deterministic millisecond event heap for one encounter."""
-    def __init__(self, actors, *, seed=None, tick_phase=None, crit_rate=0.0, observer=None,
-                 natural_regen=False,
-                 record_events=True, observe_kinds=None):
-        """Sample tick phases with seed; observation and log filters never disable mechanics."""
-        actors = tuple(actors)
-        self.actors = {a.id: a for a in actors}
-        if len(self.actors) != len(actors):
-            raise ValueError("Duplicate actor ID")
-        self.now = 0
+    """Own actors, a millisecond event queue and settlement for one encounter.
+
+    The caller supplies a validated timeline, its start and its end. Actor/skill
+    references, times and hit counts have already been resolved by the input layer.
+    """
+    def __init__(self, actors, *, start=0, seed=None, tick_phase=None, crit_rate=0.0,
+                 natural_regen=False, record_events=True, observer=None, observe_kinds=None):
+        self.actors = tuple(actors)
+        self.now = self._periodic_from = start
         rng = Random(seed)
-        if not 0 <= crit_rate <= 1:
-            raise ValueError("crit_rate must be in [0, 1]")
-        self.crit_rate = crit_rate
-        # The independent stream never changes the sampled server tick phases.
-        self.crit_rng = Random(f"{seed!r}:critical" if seed is not None else None) if crit_rate else None
         phase = rng.randrange(3000)
-        self.tick_phase = phase if tick_phase is None else ms(tick_phase)
-        if not 0 <= self.tick_phase < 3000:
-            raise ValueError("tick_phase must be in [0, 3)")
-        self.observer = observer
+        self.tick_phase = phase if tick_phase is None else tick_phase
+        if not 0 <= self.tick_phase < 3000 or not 0 <= crit_rate <= 1:
+            raise ValueError("Invalid tick phase or critical rate")
+        # Keep critical rolls independent of the server tick phases.
+        self.crit_rate = crit_rate
+        self.crit_rng = Random(f"{seed!r}:critical" if seed is not None else None) if crit_rate else None
+        # Precompute the independent phase and fixed recovery amount for each actor.
+        self.regen_ticks = tuple((a, rng.randrange(3000), a.base_hp // 100)
+                                 for a in self.actors) if natural_regen else ()
         self.record_events = record_events
+        self.observer = observer
         self.observe_kinds = None if observe_kinds is None else frozenset(observe_kinds)
-        # Countdown scheduling must not depend on whether the event log is enabled.
-        self._has_emitted = False
         self.events: list[tuple[int, CombatEvent]] = []
-        # One shared HoT/DoT phase, independent life-regeneration phase per actor.
-        self.regen_phases = {a.id: rng.randrange(3000) for a in actors} if natural_regen else {}
-        # Expiry (0), action/impact (1), server tick (2); sequence breaks remaining ties.
         self._queue = []
         self._seq = count()
-        self._has_run = False
+        # Active periodic damage only. The status system will use the same server tick.
         self.dots = {}
-        self._horizon = 0
 
-    def _schedule(self, when, priority, callback, *args):
-        """Queue an internal millisecond callback; priority breaks simultaneous-event ties."""
+    def schedule(self, when, callback, *args, priority=1):
+        """Queue a callback at an absolute millisecond time.
+        Expiry (0), action/impact (1), server tick (2). Equal priorities keep input order.
+        """
         if when < self.now:
             raise ValueError("Cannot schedule an event in the past")
         heappush(self._queue, (when, priority, next(self._seq), callback, args))
 
-    def _schedule_input(self, time, callback, *args):
-        """Convert public seconds and extend the initial clock for countdown inputs."""
-        when = ms(time)
-        if not self._has_run and not self._has_emitted:
-            self.now = min(self.now, when)
-        self._schedule(when, 1, callback, *args)
+    def run(self, until):
+        """Process callbacks through the inclusive endpoint; retain phases across segments."""
+        if until < self.now:
+            raise ValueError("Cannot run backwards")
+        start = self._periodic_from
+        def periodic(phase, callback, *args):
+            first = start + (phase-start) % 3000
+            for t in range(first, until+1, 3000):
+                self.schedule(t, callback, *args, priority=2)
+        periodic(self.tick_phase, self._tick)
+        for actor, phase, amount in self.regen_ticks:
+            periodic(phase, self._regen, actor, amount)
+        while self._queue and self._queue[0][0] <= until:
+            self.now, _, _, callback, args = heappop(self._queue)
+            callback(*args)
+        self._periodic_from = until+1
+        self.now = until
+        return self
 
-    def schedule_action(self, time, source, skill, target=None, **params):
-        """Queue a resolved cast; params describe hits and optional action flags."""
-        self._schedule_input(time, self.cast, source, skill, target, params)
+    def cast(self, source, skill, target=None, params=None):
+        """Execute a resolved skill; params carry action outcomes, not input validation."""
+        params = params or {}
+        if source.hp <= 0 or not params.get("success", True):
+            return
+        target = target or source
+        ctx = EffectContext(self, source, target, skill, params)
+        ctx.hit_count = params.get("hits", 1) if "attack" in skill.tags else 0
+        ctx.execute(*skill.effects)
+        self._publish(CombatEvent(EventKind.ACTION_RESOLVED, source, target, skill,
+                                  direct=True, cost=skill.cost, hit=bool(ctx.hit_count)))
+        for _ in range(ctx.hit_count):
+            self._publish(CombatEvent(EventKind.ACTION_HIT, source, skill=skill, direct=True, hit=True))
 
-    def schedule_damage(self, time, target, amount, damage_type="magic", name="Damage"):
-        """Queue immediate damage in seconds; target=None selects the party."""
-        self._schedule_input(time, self.damage, target, amount, damage_type, name)
+    def _publish(self, event):
+        """Record and/or dispatch an event; neither option controls settlement."""
+        if self.record_events:
+            self.events.append((self.now, event))
+        if self.observer is not None and (self.observe_kinds is None or event.kind in self.observe_kinds):
+            self.observer(self, event)
 
-    def _mitigated(self, target, amount, damage_type):
-        """Direct damage uses actor defense; prepared DoTs already include mitigation."""
-        if damage_type == "dot":
-            return amount
-        return amount * (target.magic_defense if damage_type == "magic" else target.physical_defense)
+    def _restore(self, target, amount, *, source=None, skill=None, name="", direct=False):
+        """Clamp healing to maximum HP while preserving the uncapped recovery amount."""
+        if target.hp <= 0 or amount <= 0:
+            return
+        before = target.hp
+        target.hp = min(target.max_hp, before+amount)
+        self._publish(CombatEvent(EventKind.HEAL_RESOLVED, source, target, skill, amount,
+                                  target.hp-before, direct=direct, name=name,
+                                  hp_before=before, hp_after=target.hp, max_hp=target.max_hp))
 
-    def schedule_raid_damage(self, prepare_time, delay, target, amount, damage_type="magic",
-                             name="Damage", dot=None):
-        """Queue preparation and delayed impact; dot describes an optional per-tick follow-up."""
-        if delay < 0:
-            raise ValueError("Damage delay cannot be negative")
-        self._schedule_input(prepare_time,self._prepare_damage,ms(delay),target,amount,
-                       damage_type,name,dot)
-        self._horizon = max(self._horizon, ms(prepare_time)+ms(delay)+(ms(dot["duration"]) if dot else 0))
+    def _regen(self, actor, amount):
+        """Recover 1% of base HP on this actor's independent three-second phase."""
+        if 0 < actor.hp < actor.max_hp:
+            self._restore(actor, amount, source=actor, name="naturalHeal")
 
-    def _prepare_damage(self, delay, target_id, amount, damage_type, name, dot):
-        """Snapshot each target's mitigation and DoT damage before scheduling impact."""
-        targets = self.actors.values() if target_id is None else (self.actors[target_id],)
+    def damage(self, target, amount, damage_type="magic", name="Damage", *, delay=None, dot=None):
+        """Prepare damage now. None means land immediately; an explicit delay queues impact.
+
+        Target is an Actor or None (party). Optional DoT is (raw amount, duration_ms,
+        name, dispellable). Both damage amounts snapshot defense at preparation.
+        """
+        targets = self.actors if target is None else (target,)
         packet = []
-        for target in targets:
-            reduced = self._mitigated(target, amount, damage_type)
-            prepared_dot = None if not dot else (
-                self._mitigated(target, dot["value"], damage_type),
-                dot["duration"], dot.get("name","DoT"), dot.get("dispellable",False), dot["value"])
-            packet.append((target,amount,reduced,prepared_dot))
-        self._schedule(self.now+delay,1,self._impact,tuple(packet),damage_type,name)
+        for actor in targets:
+            factor = 1 if damage_type == "dot" else (
+                actor.magic_defense if damage_type == "magic" else actor.physical_defense)
+            prepared_dot = None
+            if dot is not None:
+                value, duration, dot_name, dispellable = dot
+                prepared_dot = (value*factor, duration, dot_name, dispellable, value)
+            packet.append((actor, amount, amount*factor, prepared_dot))
+        if delay is None:
+            self._impact(packet, damage_type, name)
+        else:
+            self.schedule(self.now+delay, self._impact, packet, damage_type, name)
 
     def _impact(self, packet, damage_type, name):
-        """Apply the whole damage packet, then attach its DoTs to surviving targets."""
-        self._damage_batch((p[:3] for p in packet), damage_type, name)
-        for actor,_,_,dot in packet:
-            if dot and actor.hp > 0:
-                self._apply_dot(actor.id,dot[0],ms(dot[1]),*dot[2:])
+        """Settle every target before dispatching damage events; then attach prepared DoTs."""
+        results = []
+        for actor, raw, amount, dot in packet:
+            if actor.hp <= 0:
+                continue
+            incoming = max(0, int(amount))
+            before = actor.hp
+            actor.hp = max(0, before-incoming)
+            if not actor.hp:
+                for key in tuple(self.dots):
+                    if key[0] == actor.id:
+                        del self.dots[key]
+            results.append(CombatEvent(
+                EventKind.DAMAGE_RECEIVED, target=actor, amount=incoming,
+                effective=before-actor.hp, damage_type=damage_type, name=name,
+                hit=incoming>0, hp_before=before, hp_after=actor.hp,
+                max_hp=actor.max_hp, raw_amount=raw, reduced_pct=amount/raw if raw else 1))
+        for event in results:
+            self._publish(event)
+        for actor, _, _, dot in packet:
+            if dot is not None and actor.hp > 0:
+                self.apply_dot(actor, *dot)
 
-    def schedule_dot(self, time, target, amount, duration, name="DoT", dispellable=False):
-        """Queue an already prepared DoT; duration is seconds."""
-        self._schedule_input(time,self._apply_dot,target,amount,ms(duration),name,dispellable)
-        self._horizon = max(self._horizon, ms(time)+ms(duration))
-
-    def _apply_dot(self, target, amount, duration, name, dispellable, raw_amount=None):
-        """Refresh the target/name DoT and schedule its millisecond expiration."""
-        if self.actors[target].hp <= 0 or duration <= 0:
+    def apply_dot(self, actor, amount, duration, name="DoT", dispellable=False, raw_amount=None):
+        """Register a prepared DoT for server ticks; old expiry cannot remove a refresh."""
+        if actor.hp <= 0 or duration <= 0:
             return
-        key = (target,name)
-        expires = self.now+duration
-        self.dots[key] = (expires, amount, dispellable, amount if raw_amount is None else raw_amount)
-        self._schedule(expires,0,self._expire_dot,key,expires)
-        self._publish(EventKind.APPLY,target=self.actors[target],name=name)
+        key = (actor.id, name)
+        entry = (actor, amount, dispellable, amount if raw_amount is None else raw_amount)
+        self.dots[key] = entry
 
-    def _expire_dot(self, key, expires):
-        """Remove only the matching expiry, so old callbacks cannot delete a refreshed DoT."""
-        if key in self.dots and self.dots[key][0] == expires:
-            del self.dots[key]
-            self._publish(EventKind.EXPIRE,target=self.actors[key[0]],name=key[1])
+        def expire():
+            if self.dots.get(key) is entry:
+                del self.dots[key]
+                self._publish(CombatEvent(EventKind.EXPIRE, target=actor, name=name))
+
+        self.schedule(self.now+duration, expire, priority=0)
+        self._publish(CombatEvent(EventKind.APPLY, target=actor, name=name))
 
     def cleanse(self, actor):
-        """Remove the first dispellable DoT on this actor."""
-        for key,(_,_,dispellable,_) in tuple(self.dots.items()):
-            if key[0] == actor.id and dispellable:
+        """Remove the first dispellable DoT on the actor."""
+        for key, (holder, _, dispellable, _) in self.dots.items():
+            if holder is actor and dispellable:
                 del self.dots[key]
                 return True
         return False
 
-    def run(self, until=None):
-        """Process the heap through until (seconds), retaining phases and pending future events."""
-        # Bound periodic work to a scenario's external timeline, unless explicitly extended.
-        if until is None and not self._queue and self._horizon <= self.now:
-            return self
-        end = (max(self._horizon, max((item[0] for item in self._queue), default=self.now))
-               if until is None else ms(until))
-        if end < self.now:
-            raise ValueError("Cannot run backwards")
-        start = self.now + self._has_run
-        self._has_run = True
-        def periodic(phase, callback, *args):
-            first = start + (phase-start) % 3000
-            for t in range(first, end+1, 3000):
-                self._schedule(t, 2, callback, *args)
-        periodic(self.tick_phase, self._tick)
-        for id, phase in self.regen_phases.items():
-            periodic(phase,self._regen,self.actors[id])
-        while self._queue and self._queue[0][0] <= end:
-            self.now, _, _, callback, args = heappop(self._queue)
-            callback(*args)
-        self.now = end
-        return self
-
-    def cast(self, source_id, skill, target_id=None, params=None):
-        """Execute the supplied resolved action and dispatch one action event plus each landed hit."""
-        source = self.actors[source_id]
-        target = self.actors[target_id or source_id]
-        params = params or {}
-        if source.hp <= 0 or not params.get("success", True):
-            return
-        ctx = EffectContext(self,source,target,skill,params=params)
-        hits = 0
-        if "attack" in skill.tags:
-            hits = params.get("hits", 1)
-            if not isinstance(hits, Real) or int(hits) != hits or hits < 0:
-                raise ValueError("hits must be a nonnegative integer")
-            hits = int(hits)
-        ctx.hit_count = hits
-        ctx.execute(*skill.effects)
-        self._publish(EventKind.ACTION_RESOLVED,source,target,skill,
-                      direct=True,cost=skill.cost,hit=bool(hits))
-        for _ in range(hits):
-            self._publish(EventKind.ACTION_HIT,source,None,skill,direct=True,hit=True)
-
-    def _publish(self, kind, *args, **kwargs):
-        """Avoid constructing unobserved events when the log is disabled."""
-        self._has_emitted = True
-        if self.record_events or self._observes(kind):
-            self._emit(CombatEvent(kind, *args, **kwargs))
-
-    def _observes(self, kind):
-        return self.observer is not None and (self.observe_kinds is None or kind in self.observe_kinds)
-
-    def _emit(self, event):
-        self._has_emitted = True
-        if self.record_events:
-            self.events.append((self.now, event))
-        if self._observes(event.kind):
-            self.observer(self, event)
-
-    def _regen(self, actor):
-        """Recover 1% of base HP on this actor's independent three-second tick."""
-        if 0 < actor.hp < actor.max_hp:
-            self._restore(actor, actor.base_hp // 100, source=actor, name="naturalHeal")
-
     def _tick(self):
-        """Settle active DoTs on the shared server phase (also used by future HoTs)."""
-        for (target, name), (expires, amount, _, raw) in tuple(self.dots.items()):
-            if expires > self.now and (target, name) in self.dots:
-                self._damage_batch(((self.actors[target], raw, amount),), "dot", name)
-
-    def _restore(self, target, amount, *, source=None, skill=None, name="", direct=False):
-        """Clamp healing to maximum HP while preserving overhealing in the event log."""
-        if target.hp <= 0 or amount <= 0:
-            return
-        before = target.hp
-        target.hp = min(target.max_hp, target.hp + amount)
-        self._publish(EventKind.HEAL_RESOLVED, source, target, skill, amount,
-                      target.hp-before, direct=direct, name=name,
-                      hp_before=before, hp_after=target.hp, max_hp=target.max_hp)
-        if target.hp != before:
-            self._publish(EventKind.HP_CHANGED, source, target, skill,
-                          hp_before=before, hp_after=target.hp, max_hp=target.max_hp)
-
-    def damage(self, target_id, amount, damage_type="magic", name="Damage"):
-        """Settle immediate single-target or party damage."""
-        targets = self.actors.values() if target_id is None else (self.actors[target_id],)
-        self._damage_batch(((a, amount, self._mitigated(a, amount, damage_type))
-                            for a in targets), damage_type, name)
-
-    def _damage_batch(self, packet, damage_type, name):
-        """Settle every target before publishing any event from a party attack."""
-        results = []
-        for target, raw, amount in packet:
-            if target.hp <= 0:
-                continue
-            incoming = max(0, int(amount))
-            before = target.hp
-            target.hp = max(0, before-incoming)
-            if not target.hp:
-                for key in tuple(self.dots):
-                    if key[0] == target.id:
-                        del self.dots[key]
-            results.append(CombatEvent(
-                EventKind.DAMAGE_RECEIVED, target=target, amount=incoming,
-                effective=before-target.hp, damage_type=damage_type, name=name,
-                hit=incoming>0, hp_before=before, hp_after=target.hp,
-                max_hp=target.max_hp, raw_amount=raw, reduced_pct=amount/raw if raw else 1))
-        for event in results:
-            self._emit(event)
-            self._publish(EventKind.HP_CHANGED, target=event.target,
-                          hp_before=event.hp_before, hp_after=event.hp_after, max_hp=event.max_hp)
+        """Only registered periodic effects participate; expiry is handled by the queue."""
+        for key, entry in tuple(self.dots.items()):
+            if self.dots.get(key) is entry:
+                actor, amount, _, raw = entry
+                self._impact(((actor, raw, amount, None),), "dot", key[1])

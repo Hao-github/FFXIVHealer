@@ -45,7 +45,7 @@ class EventKind(Enum):
     ACTION_HIT = auto()
     HEAL_RESOLVED = auto()
     SHIELD_BROKEN = auto()
-    HP_CHANGED = auto()
+    HP_CHANGED = auto()  # HP changes outside damage/healing (e.g. maximum HP changes).
     APPLY = auto()
     LETHAL = auto()
 

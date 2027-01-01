@@ -40,7 +40,7 @@ def bind_link(key, target=Target.SELECTED):
     """Remember the selected target under a named link on the source."""
     def effect(ctx):
         for actor in ctx.targets(target):
-            ctx.source.links[key] = actor.id
+            ctx.source.links[key] = actor
     return effect
 
 def buff(id, duration, *modifiers, target=Target.SELF, stacks=0, **kwargs):

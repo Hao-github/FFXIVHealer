@@ -15,7 +15,7 @@ from src.skills.dsl import ms
 from src.skills.dsl.book import SkillBook
 from src.skills.dsl.effects import apply, barrier, heal, hot, previous_heal_fraction, status
 from src.skills.dsl.model import EventKind, Kind, Snapshot, Target
-from src.skills.dsl.triggers import action_filter, healed, on, received, status_trigger
+from src.skills.dsl.triggers import action_filter, healed, hp_below, on, received, status_trigger
 
 
 class DefinitionTests(unittest.TestCase):
@@ -110,6 +110,23 @@ assert not any(name.startswith(('src.engine', 'src.models', 'src.Simulation', 's
         event.direct = False
         self.assertFalse(healed(to_holder=True).condition(inst, event))
         self.assertTrue(healed(to_holder=True, direct=False).condition(inst, event))
+
+    def test_hp_threshold_uses_settlement_without_duplicate_hp_event(self):
+        holder = SimpleNamespace(hp=500, max_hp=1000)
+        inst = SimpleNamespace(uid=1, holder=holder)
+        rules = {trigger.kind: trigger.condition for trigger in hp_below(.5)}
+        event = SimpleNamespace(target=holder, hp_after=500, max_hp=1000,
+                                effective=100, status_uid=1)
+        self.assertTrue(rules[EventKind.DAMAGE_RECEIVED](inst, event))
+        self.assertTrue(rules[EventKind.HEAL_RESOLVED](inst, event))
+        self.assertTrue(rules[EventKind.HP_CHANGED](inst, event))
+        self.assertTrue(rules[EventKind.APPLY](inst, event))
+        event.effective = 0
+        self.assertFalse(rules[EventKind.HEAL_RESOLVED](inst, event))
+        event.target = object()
+        self.assertFalse(rules[EventKind.DAMAGE_RECEIVED](inst, event))
+        event.status_uid = 2
+        self.assertFalse(rules[EventKind.APPLY](inst, event))
 
     def test_barrier_uses_previous_heal(self):
         target = SimpleNamespace(id="T1")
