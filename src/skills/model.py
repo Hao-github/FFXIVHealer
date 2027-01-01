@@ -115,6 +115,7 @@ class StatusSpec:
     exclusive_group: str | None = None
     source_independent: bool = False
     interval_ms: int | None = None
+    display: bool = True
 
 @dataclass(frozen=True, slots=True)
 class SkillSpec:

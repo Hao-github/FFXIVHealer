@@ -18,12 +18,12 @@ brd, mch, dnc = map(SkillBook, RANGED)
 blm, smn, rdm, pct = map(SkillBook, CASTERS)
 SHARED = tuple(book.ability("Second Wind",heal(800,SELF))
                for book in map(SkillBook, MELEE+RANGED)) + tuple(book.ability("Feint",
-        mit("feint_physical",15,.9,PARTY,damage_type="physical",source_independent=True),
-        mit("feint_magic",15,.95,PARTY,damage_type="magic",source_independent=True))
+        buff("feint",15,mitigation(.9,"physical"),mitigation(.95,"magic"),
+             target=PARTY,source_independent=True))
         for book in map(SkillBook, MELEE)
 ) + tuple(book.ability("Addle",
-        mit("addle_magic",15,.9,PARTY,damage_type="magic",source_independent=True),
-        mit("addle_physical",15,.95,PARTY,damage_type="physical",source_independent=True))
+        buff("addle",15,mitigation(.9,"magic"),mitigation(.95,"physical"),
+             target=PARTY,source_independent=True))
         for book in map(SkillBook, CASTERS))
 
 def earth_reply(ctx):
@@ -94,7 +94,7 @@ SKILLS = SHARED + (
     smn.skill("Physick",SPELL,heal(400),tags=("healing_spell",)),
     smn.ability("Everlasting Flight",hot("everlasting_flight",100,21,PARTY),pet=True),
     smn.ability("Rekindle",heal(400),apply(status("rekindle",30,rules=(
-        on((expire(),*hp_below(.75,inclusive=False)),hot("rekindle_hot",200,15,HOLDER),remove(),once=True),)))),
+        on((expire(),*hp_below(.75,inclusive=False)),hot("rekindle_hot",200,15,HOLDER),remove(),once=True),))),pet=True),
     smn.ability("Lux Solaris",heal(500,PARTY)),
     smn.ability("Radiant Aegis",barrier("radiant_aegis",max_hp_fraction(.2),30,SELF)),
     rdm.skill("Vercure",SPELL,heal(350),tags=("healing_spell",)),

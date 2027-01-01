@@ -43,8 +43,7 @@ WHM = (
     whm.ability("Benediction", heal(full_hp())),
     whm.ability("Tetragrammaton", heal(700)),
     whm.ability("Assize", heal(400,PARTY), tags=("attack",)),
-    whm.ability("Asylum", hot("asylum",100,24,PARTY,
-            snapshot=Snapshot.SOURCE, modifiers=(incoming(1.1),))),
+    whm.ability("Asylum", ground_hot("asylum",100,24,incoming(1.1))),
     whm.ability("Plenary Indulgence", apply(CONFESSION,PARTY)),
     whm.ability("Temperance",
             buff("temperance",20,outgoing(1.2,action=action_filter(kind=SPELL))),
@@ -116,8 +115,7 @@ SCH = (
     sch.ability("Lustrate",heal(600),cost="ether"),
     sch.ability("Indomitability",heal(400,PARTY),cost="ether"),
     sch.ability("Excogitation",delayed("excogitation",800,45,threshold=.5),cost="ether"),
-    sch.ability("Sacred Soil",hot("sacred_soil",100,15,PARTY,
-        snapshot=Snapshot.SOURCE,modifiers=(mitigation(.9),)),cost="ether"),
+    sch.ability("Sacred Soil",ground_hot("sacred_soil",100,15,mitigation(.9)),cost="ether"),
     sch.ability("Recitation",buff("recitation",15,
         CastModifier(RECITATION_ACTIONS,force_crit=True,free_cost=True),stacks=1)),
     sch.ability("Emergency Tactics",buff("emergency_tactics",15,
@@ -180,7 +178,7 @@ def collective(ctx):
     pulses = (mit("collective_unconscious",10,.9,PARTY),hot("wheel_of_fortune",100,15,PARTY))
     ctx.execute(*pulses)
     if duration:
-        ctx.execute(apply(status("collective_channel",duration,interval_ms=3000,rules=(
+        ctx.execute(apply(status("collective_channel",duration,interval_ms=3000,display=False,rules=(
             on(channel_tick(),*pulses),
             on(Trigger(EventKind.ACTION_RESOLVED,lambda s,e: e.actor is s.source
                        and e.skill.id!="ast.collective_unconscious"),remove(),once=True),
@@ -275,8 +273,8 @@ SGE = (
     sge.ability("Zoe",buff("zoe",30,
         outgoing(1.5,action=action_filter(tags=("healing_spell",)),consume=1),stacks=1)),
     sge.ability("Physis",hot("physis",100,15,PARTY)),
-    sge.ability("Physis II",hot("physis",130,15,PARTY,
-        modifiers=(incoming(1.1),))),
+    sge.ability("Physis II",buff("physis_ii_heal",15,incoming(1.1),target=PARTY),
+        hot("physis",130,15,PARTY)),
     sge.ability("Druochole",heal(600)),
     sge.ability("Kerachole",mit("kerachole_mit",15,.9,PARTY,
         exclusive_group="kerachole_taurochole"),hot("kerachole",100,15,PARTY)),

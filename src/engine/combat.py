@@ -91,6 +91,9 @@ class CombatEvent:
     hp_after: int | None = None
     max_hp: int = 0
     attack_id: int | None = None
+    raw_amount: float | None = None
+    reduced_pct: float = 1
+    reduced_value: int = 0
 
     @property
     def label(self):
@@ -245,14 +248,16 @@ class Battle:
         if len(self.actors) != len(actors):
             raise ValueError("Duplicate actor ID")
         self.now = 0
-        self.tick_phase = Random(seed).randrange(3000) if tick_phase is None else ms(tick_phase)
+        rng = Random(seed)
+        phase = rng.randrange(3000)
+        self.tick_phase = phase if tick_phase is None else ms(tick_phase)
         if not 0 <= self.tick_phase < 3000:
             raise ValueError("tick_phase must be in [0, 3)")
         self.observer: Callable | None = observer
         self.events: list[tuple[int, CombatEvent]] = []
         self.diagnostics: set[str] = set()
         self.lifesteal_fractions = dict(lifesteal_fractions or {})
-        self.natural_regen = natural_regen
+        self.regen_phases = {a.id: rng.randrange(3000) for a in actors} if natural_regen else {}
         self.instances: dict[int, StatusInstance] = {}
         # Dict keys form an ordered set: registrations follow increasing instance IDs.
         self.subscriptions: dict[EventKind, dict[int, None]] = defaultdict(dict)
@@ -261,7 +266,7 @@ class Battle:
         self._ids = count(1)
         self._pending = deque()
         self._draining = False
-        self._last_tick = None
+        self._has_run = False
         self.dots = {}
         self._horizon = 0
 
@@ -270,11 +275,17 @@ class Battle:
             raise ValueError("Cannot schedule an event in the past")
         heappush(self._queue, (when, priority, next(self._seq), callback, args))
 
+    def _schedule_input(self, time, callback, *args):
+        when = ms(time)
+        if not self._has_run and not self.events:
+            self.now = min(self.now, when)
+        self._schedule(when, 1, callback, *args)
+
     def schedule_action(self, time, source, skill, target=None, **params):
-        self._schedule(ms(time), 1, self.cast, source, skill, target, params)
+        self._schedule_input(time, self.cast, source, skill, target, params)
 
     def schedule_damage(self, time, target, amount, damage_type="magic", name="Damage"):
-        self._schedule(ms(time), 1, self.damage, target, amount, damage_type, name)
+        self._schedule_input(time, self.damage, target, amount, damage_type, name)
 
     def _mitigated(self, target, amount, damage_type, *, attack_id=None):
         reduced = float(amount)
@@ -295,7 +306,7 @@ class Battle:
                              name="Damage", dot=None):
         if delay < 0:
             raise ValueError("Damage delay cannot be negative")
-        self._schedule(ms(prepare_time),1,self._prepare_damage,ms(delay),target,amount,
+        self._schedule_input(prepare_time,self._prepare_damage,ms(delay),target,amount,
                        damage_type,name,dot)
         self._horizon = max(self._horizon, ms(prepare_time+delay+(dot["duration"] if dot else 0)))
 
@@ -307,34 +318,36 @@ class Battle:
             reduced = self._mitigated(target, amount, damage_type, attack_id=attack_id)
             prepared_dot = None if not dot else (
                 self._mitigated(target, dot["value"], damage_type),
-                dot["duration"], dot.get("name","DoT"), dot.get("dispellable",False))
-            packet.append((target,reduced,prepared_dot))
+                dot["duration"], dot.get("name","DoT"), dot.get("dispellable",False), dot["value"])
+            packet.append((target,amount,reduced,prepared_dot))
         self._schedule(self.now+delay,1,self._impact,tuple(packet),damage_type,name,attack_id)
 
     def _impact(self, packet, damage_type, name, attack_id):
-        self._damage_batch(((a,amount) for a,amount,_ in packet), damage_type, name, attack_id)
-        for actor,_,dot in packet:
+        self._damage_batch((p[:3] for p in packet), damage_type, name, attack_id)
+        for actor,_,_,dot in packet:
             if dot and actor.alive:
-                self._apply_dot(actor.id,dot[0],ms(dot[1]),dot[2],dot[3])
+                self._apply_dot(actor.id,dot[0],ms(dot[1]),*dot[2:])
 
     def schedule_dot(self, time, target, amount, duration, name="DoT", dispellable=False):
-        self._schedule(ms(time),1,self._apply_dot,target,amount,ms(duration),name,dispellable)
+        self._schedule_input(time,self._apply_dot,target,amount,ms(duration),name,dispellable)
         self._horizon = max(self._horizon, ms(time+duration))
 
-    def _apply_dot(self, target, amount, duration, name, dispellable):
+    def _apply_dot(self, target, amount, duration, name, dispellable, raw_amount=None):
         if not self.actors[target].alive or duration <= 0:
             return
         key = (target,name)
         expires = self.now+duration
-        self.dots[key] = (expires, amount, dispellable)
+        self.dots[key] = (expires, amount, dispellable, amount if raw_amount is None else raw_amount)
         self._schedule(expires,0,self._expire_dot,key,expires)
+        self._emit(CombatEvent(EventKind.APPLY,target=self.actors[target],name=name))
 
     def _expire_dot(self, key, expires):
         if key in self.dots and self.dots[key][0] == expires:
             del self.dots[key]
+            self._emit(CombatEvent(EventKind.EXPIRE,target=self.actors[key[0]],name=key[1]))
 
     def cleanse(self, actor):
-        for key,(_,_,dispellable) in tuple(self.dots.items()):
+        for key,(_,_,dispellable,_) in tuple(self.dots.items()):
             if key[0] == actor.id and dispellable:
                 del self.dots[key]
                 return True
@@ -348,13 +361,15 @@ class Battle:
                if until is None else ms(until))
         if end < self.now:
             raise ValueError("Cannot run backwards")
-        start = self.now
-        phase = self.tick_phase
-        first = phase + ((start - phase + 2999) // 3000) * 3000
-        if self._last_tick is not None:
-            first = max(first, self._last_tick + 3000)
-        for t in range(first, end + 1, 3000):
-            self._schedule(t, 2, self._tick)
+        start = self.now + self._has_run
+        self._has_run = True
+        def periodic(phase, callback, *args):
+            first = start + (phase-start) % 3000
+            for t in range(first, end+1, 3000):
+                self._schedule(t, 2, callback, *args)
+        periodic(self.tick_phase, self._tick)
+        for id, phase in self.regen_phases.items():
+            periodic(phase,self._regen,self.actors[id])
         while self._queue and self._queue[0][0] <= end:
             self.now, _, _, callback, args = heappop(self._queue)
             callback(*args)
@@ -426,20 +441,19 @@ class Battle:
         finally:
             self._draining = False
 
+    def _regen(self, actor):
+        if actor.alive and actor.hp < actor.max_hp:
+            raw = int(actor.base_hp*.01)
+            before = actor.hp
+            actor.hp = min(actor.max_hp,actor.hp+raw)
+            self._emit(CombatEvent(EventKind.HEAL_RESOLVED,actor,actor,amount=raw,
+                                   effective=actor.hp-before,name="naturalHeal"))
+            self._hp_event(actor,before)
+
     def _tick(self):
-        self._last_tick = self.now
-        if self.natural_regen:
-            for actor in self.actors.values():
-                if actor.alive and actor.hp < actor.max_hp:
-                    raw = int(actor.base_hp*.01)
-                    before = actor.hp
-                    actor.hp = min(actor.max_hp,actor.hp+raw)
-                    self._emit(CombatEvent(EventKind.HEAL_RESOLVED,actor,actor,amount=raw,
-                                           effective=actor.hp-before,name="naturalHeal"))
-                    self._hp_event(actor,before)
-        for (target,name),(expires,amount,_) in tuple(self.dots.items()):
+        for (target,name),(expires,amount,_,raw) in tuple(self.dots.items()):
             if expires > self.now and (target,name) in self.dots:
-                self.damage(target,amount,"dot",name)
+                self._damage_batch(((self.actors[target],raw,amount),),"dot",name,None)
         for uid in tuple(self.subscriptions[EventKind.TICK]):
             if inst := self.instances.get(uid):
                 self._fire(inst,inst.event(EventKind.TICK))
@@ -590,14 +604,14 @@ class Battle:
     def damage(self, target_id, amount, damage_type="magic", name="Damage"):
         targets = self.actors.values() if target_id is None else (self.actors[target_id],)
         attack_id = None if damage_type == "dot" else next(self._ids)
-        packet = [(a,self._mitigated(a,amount,damage_type,attack_id=attack_id))
+        packet = [(a,amount,self._mitigated(a,amount,damage_type,attack_id=attack_id))
                   for a in targets if a.alive]
         self._damage_batch(packet,damage_type,name,attack_id)
 
     def _damage_batch(self, packet, damage_type, name, attack_id):
         # Apply the entire attack before dispatching any reactive party heals.
         results, broken = [], []
-        for target, amount in packet:
+        for target, raw, amount in packet:
             if not target.alive:
                 continue
             incoming = remaining = max(0,int(amount))
@@ -622,7 +636,9 @@ class Battle:
             event = CombatEvent(EventKind.DAMAGE_RECEIVED,target=target,amount=remaining,
                                 effective=before-target.hp,damage_type=damage_type,name=name,
                                 hit=incoming>0,hp_before=before,
-                                hp_after=target.hp,max_hp=target.max_hp,attack_id=attack_id)
+                                hp_after=target.hp,max_hp=target.max_hp,attack_id=attack_id,
+                                raw_amount=raw,reduced_pct=amount/raw if raw else 1,
+                                reduced_value=incoming-remaining)
             if not incoming and attack_id is not None:
                 for inst in target.statuses.values():
                     if inst.reserved == attack_id:

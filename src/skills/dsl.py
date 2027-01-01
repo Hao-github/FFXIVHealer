@@ -104,6 +104,19 @@ def hot(id, potency, duration, target=SELECTED, *, snapshot=Snapshot.BOTH,
                         modifiers=modifiers, snapshot=snapshot, snapshot_magic=magic,
                         **kwargs), target)
 
+def ground_hot(id, potency, duration, modifier):
+    # Initial pulse heals before granting its own aura; later pulses use live incoming buffs.
+    aura = status(f"{id}_aura",5,modifiers=(modifier,))
+    effects = (heal(potency,HOLDER),apply(aura,HOLDER))
+    def pulse(ctx):
+        if ctx.now > ctx.status.applied_at:
+            ctx.execute(*effects)
+    field = status(id,duration,snapshot=Snapshot.SOURCE,rules=(on(tick(),pulse),))
+    initial = (heal(potency,PARTY),apply(field,PARTY),apply(aura,PARTY))
+    def effect(ctx):
+        ctx.execute(*initial)
+    return effect
+
 def channel_hot(id, potency, duration, target=SELECTED, *, interval=3):
     return apply(status(id, duration, interval_ms=ms(interval),
                         rules=(on(channel_tick(), heal(potency, HOLDER)),)), target)

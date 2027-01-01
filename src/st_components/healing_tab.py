@@ -49,8 +49,8 @@ def edit_healing_df(df: pd.DataFrame, members) -> pd.DataFrame:
             ),
             "time": st.column_config.TextColumn(
                 "释放时间",
-                help="填入的时间格式为 xx:yy.zzz，否则无法填入",
-                validate=r"^\d{2}:(0[0-9]|[1-5][0-9])\.\d{3}$",
+                help="填入的时间格式为 xx:yy.zzz（倒数可加负号），否则无法填入",
+                validate=r"^-?\d{2}:(0[0-9]|[1-5][0-9])\.\d{3}$",
                 required=True,
             ),
             "name": st.column_config.TextColumn(

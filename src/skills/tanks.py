@@ -115,11 +115,9 @@ DRK = (
     drk.ability("The Blackest Night",
             barrier("the_blackest_night",max_hp_fraction(.25),7)),
     drk.ability("Oblation",mit("oblation",10,.9,SELECTED)),
-    drk.ability("Dark Mind",mit("dark_mind_magic",10,.8,damage_type="magic"),
-            mit("dark_mind_physical",10,.9,damage_type="physical")),
+    drk.ability("Dark Mind",buff("dark_mind",10,mitigation(.8,"magic"),mitigation(.9,"physical"))),
     drk.ability("Dark Missionary",
-        mit("dark_missionary_magic",15,.9,PARTY,damage_type="magic"),
-        mit("dark_missionary_physical",15,.95,PARTY,damage_type="physical")),
+        buff("dark_missionary",15,mitigation(.9,"magic"),mitigation(.95,"physical"),target=PARTY)),
 )
 
 def copy_brutal(ctx):
@@ -145,8 +143,7 @@ GNB = (
     gnb.ability("Superbolide",superbolide,mit("superbolide",10,0)),
     gnb.ability("Camouflage",mit("camouflage",20,.9)),
     gnb.ability("Heart of Light",
-        mit("heart_of_light_magic",15,.9,PARTY,damage_type="magic"),
-        mit("heart_of_light_physical",15,.95,PARTY,damage_type="physical")),
+        buff("heart_of_light",15,mitigation(.9,"magic"),mitigation(.95,"physical"),target=PARTY)),
 )
 
 SHARED = tuple(

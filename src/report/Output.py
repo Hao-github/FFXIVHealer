@@ -15,7 +15,7 @@ function customTooltip(params) {
         const skillDetails = Object.entries(param.data[2])
             .map(([skillName, remainingTime]) => {
                 const imgTag = `<img src="app/static/images/skill/${skillName}.png" alt="${skillName}" style="width: 15px; height: 20px;">`;
-                const remainingTimeSpan = `<span style="display: block; margin-top: -10px; font-size: 12px;">${remainingTime.toFixed(1)}</span>`;
+                const remainingTimeSpan = `<span style="display: block; margin-top: -10px; font-size: 12px;">${remainingTime === null ? "∞" : remainingTime.toFixed(1)}</span>`;
                 return `<div style="display: inline-block; text-align: center; margin-right: 5px; vertical-align: middle; width: 25px">${imgTag}${remainingTimeSpan}</div>`;
             })
             .join('');
@@ -43,12 +43,16 @@ class Output:
     def __init__(self) -> None:
         self.snapshot_list: list[Snapshot] = []
 
-    def add_snapshot(self, time: float, player_list: dict[str, Actor], event: CombatEvent):
+    def add_snapshot(self, time: float, player_list: dict[str, Actor], event: CombatEvent, dots=None):
+        dots = dots or {}
         player_info = {
             name: {
                 "hp": player.hp,
-                "extra": {inst.spec.id: max(0,(inst.expires_at-time*1000)/1000)
-                          for inst in player.statuses.values() if inst.expires_at is not None},
+                "extra": {**{inst.spec.id: None if inst.expires_at is None
+                                         else max(0,(inst.expires_at-time*1000)/1000)
+                            for inst in player.statuses.values() if inst.spec.display},
+                          **{dot_name: max(0,(data[0]-time*1000)/1000)
+                             for (target,dot_name),data in dots.items() if target == name}},
                 "job": player.job,
                 "event": event.label,
             }

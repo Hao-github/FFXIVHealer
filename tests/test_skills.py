@@ -80,6 +80,88 @@ class RuleTests(unittest.TestCase):
         self.assertEqual([t for t,e in b.events if e.kind is EventKind.DAMAGE_RECEIVED],
                          [500,3500,6500])
 
+    def test_countdown_and_independent_regen_phases(self):
+        a,t,o=actors()
+        for actor in (a,t,o):
+            actor.hp=1000
+        b=Battle((a,t,o),seed=1,tick_phase=.5,natural_regen=True)
+        cast(b,0,"Cure","target")
+        cast(b,-4,"Regen","target")
+        b.schedule_dot(-4,"other",50,8)
+        b.run(.5)
+        b.run(5)
+        self.assertEqual([t for t,e in b.events if e.label=="regen" and e.kind is EventKind.HEAL_RESOLVED],[-2500,500,3500])
+        self.assertEqual([t for t,e in b.events if e.kind is EventKind.DAMAGE_RECEIVED],
+                         [-2500,500,3500])
+        self.assertEqual(len(set(b.regen_phases.values())),3)
+        for id,phase in b.regen_phases.items():
+            times=[t for t,e in b.events if e.name=="naturalHeal" and e.target.id==id]
+            self.assertEqual(times,[x for x in range(-4000,5001) if x%3000==phase])
+        with self.assertRaises(ValueError):
+            cast(b,-1,"Cure")
+
+    def test_ground_initial_pulse_live_aura_and_linger(self):
+        a,t,o=actors()
+        b=Battle((a,t,o),tick_phase=2)
+        t.hp=1000
+        cast(b,0,"Asylum")
+        b.run(0)
+        self.assertEqual([x[:2] for x in heals(b,target="target")],[(0,1000)])
+        self.assertEqual(t.statuses["asylum_aura","caster"].expires_at,5000)
+        b.run(24)
+        self.assertEqual([x[:2] for x in heals(b,target="target")],
+                         [(0,1000)]+[(x,1100) for x in range(2000,24000,3000)])
+        self.assertNotIn(("asylum","caster"),t.statuses)
+        self.assertEqual(t.statuses["asylum_aura","caster"].expires_at,28000)
+        b.run(28)
+        self.assertNotIn(("asylum_aura","caster"),t.statuses)
+
+    def test_soil_linger_and_damage_breakdown(self):
+        a,t,o=actors("sch")
+        b=Battle((a,t,o),tick_phase=2)
+        cast(b,0,"Sacred Soil")
+        b.schedule_raid_damage(14,3,"target",1000,dot=dict(value=1000,duration=7))
+        b.schedule_damage(18.9,"target",1000)
+        b.schedule_damage(19,"target",1000)
+        b.run(24)
+        damage=[(time,e.raw_amount,e.reduced_pct,e.amount) for time,e in b.events
+                if e.kind is EventKind.DAMAGE_RECEIVED and e.target is t]
+        self.assertEqual(damage,[(17000,1000,.9,900),(17000,1000,.9,900),(18900,1000,.9,900),
+                                 (19000,1000,1,1000),(20000,1000,.9,900),(23000,1000,.9,900)])
+        # A global tick exactly at placement is not an extra initial heal.
+        b=Battle(actors("sch"),tick_phase=0)
+        cast(b,0,"Sacred Soil")
+        b.run(0)
+        self.assertEqual(len(heals(b,target="target")),1)
+
+    def test_damage_shield_breakdown(self):
+        a,t,o=actors()
+        t.magic_defense=.8
+        b=Battle((a,t,o),tick_phase=.5)
+        cast(b,0,"Aquaveil")
+        cast(b,0,"Divine Benison")
+        b.schedule_damage(1,"target",10000)
+        b.run(1)
+        e=next(e for _,e in b.events if e.kind is EventKind.DAMAGE_RECEIVED)
+        self.assertAlmostEqual(e.reduced_pct,.68)
+        self.assertEqual((e.raw_amount,e.reduced_value,e.amount,e.effective),(10000,5000,1800,1800))
+
+    def test_visible_states_and_combined_hidden_modifiers(self):
+        a,t,o=actors("sge")
+        b=Battle((a,t,o),tick_phase=2)
+        cast(b,0,"Physis II")
+        b.run(2)
+        self.assertEqual({s.spec.id for s in t.statuses.values() if s.spec.display},
+                         {"physis","physis_ii_heal"})
+        self.assertEqual([x[1] for x in heals(b,target="target")],[1430])
+        self.assertTrue(all(s.expires_at==15000 for s in t.statuses.values()))
+        a,t,o=actors("rdm")
+        b=Battle((a,t,o))
+        cast(b,0,"Magick Barrier")
+        b.run(0)
+        self.assertEqual(len(t.statuses),1)
+        self.assertEqual(len(next(iter(t.statuses.values())).spec.modifiers),2)
+
     def test_explicit_full_hp(self):
         a,t,o=actors()
         b=Battle((a,t,o),tick_phase=.5)

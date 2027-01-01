@@ -46,10 +46,22 @@ per enemy. A generic GCD deliberately does not validate a rotation.
 ## Settlement
 
 Every battle samples one 3-second phase shared by ordinary HoT and DoT.
+Natural HP regeneration independently samples one 3-second phase per actor
+(1% of base HP per tick). Negative timeline times are accepted before running;
+all phases are anchored to pull at 0 and continue across the countdown.
+Asylum and Sacred Soil heal immediately on placement before granting their own
+aura; subsequent shared ticks refresh its independent 5-second duration.
+The aura lingers until five seconds after the last pulse, not a fixed extra
+two seconds. An exactly coincident placement/tick counts once. Ground HoT
+snapshots the source multiplier and uses live incoming healing modifiers.
+Distinct visible statuses keep their own lifetimes and identities; hidden
+components sharing a visible status and lifetime can use its modifiers.
 DoTs are keyed by target and name; reapplication refreshes instead of stacking.
 Only a DoT explicitly marked dispellable can be cleansed with Esuna.
 Mitigation is snapshotted at raid preparation (next-hit mitigation reserved
-once and bound to that damage packet); shields resolve at impact. One raid attack applies damage to all its
+once and bound to that damage packet); shields resolve at impact. Damage events retain raw_amount, reduced_pct
+(remaining damage multiplier before shields) and reduced_value (absorbed HP).
+One raid attack applies damage to all its
 targets before reactive healing listeners run. HP-change events carry the
 actual before/after HP and maximum HP at impact. Separate attacks tied at the
 same timestamp still resolve in timeline order. Group DoTs keep per-target
@@ -100,7 +112,9 @@ independent 15-second shield lifetimes after each refill.
   count as landed; invulnerable zero damage does not. These are explicit
   approximations requiring combat-log validation. Liturgy of the Bell
   specifically requires actual HP loss. Physis II snapshots its own 10%
-  incoming bonus (143 base potency per tick). Philosophia is intentionally a
+  incoming bonus (143 base potency per tick); the 15-second HoT and 15-second
+  visible incoming-healing buff are distinct statuses. Rekindle retains the
+  legacy pet coefficient, which is an approximation. Philosophia is intentionally a
   party heal of 150 potency on a completed spell, without an enemy-hit gate.
   A reserved next-hit proc requires the original status to remain active
   when its attack lands.
@@ -123,5 +137,7 @@ Tests cover shared ticks, registry and aliases, per-skill smoke, damage batches
 and threshold snapshots, GCD hit counts, one-hit mitigation, DoT refresh and
 cleanse, max HP overlap, state-gated followups, action transformations,
 channel interruption, shield consumption and independent refill lifetime,
-reaction delays/override, absorbed Bell hits, and the legacy DataFrame entry point.
+reaction delays/override, absorbed Bell hits, negative countdowns, independent
+regeneration phases, ground pulses and aura linger, damage breakdown, visible
+status separation and DoT display in the legacy DataFrame entry point.
 Actual game verification remains distinct from simulation regression tests.

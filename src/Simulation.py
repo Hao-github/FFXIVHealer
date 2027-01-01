@@ -84,7 +84,7 @@ class Simulation:
     def _observe(self,battle,event):
         self.evaluation.update(event,battle.now/1000)
         if event.kind is not EventKind.HP_CHANGED:
-            self.output.add_snapshot(battle.now/1000,battle.actors,event)
+            self.output.add_snapshot(battle.now/1000,battle.actors,event,battle.dots)
 
     def run(self,step=None,*,until=None):
         """Compatibility: the old step parameter is accepted but no longer used."""
