@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum, auto
+from enum import Enum, StrEnum, auto
 from typing import Callable, TYPE_CHECKING
 
 from src.config import DEFAULT_HEAL_DELAY_MS
@@ -10,7 +10,7 @@ from src.config import DEFAULT_HEAL_DELAY_MS
 if TYPE_CHECKING:
     from src.engine.combat import Actor, CombatEvent, EffectContext, StatusInstance
 
-class Kind(str, Enum):
+class Kind(StrEnum):
     """Separate spells, weaponskills and abilities for action filters."""
     SPELL = "spell"
     ABILITY = "ability"
@@ -36,9 +36,6 @@ class Snapshot(Enum):
 
 class EventKind(Enum):
     """Kinds consumed by the engine, rules and observers."""
-    # Plain Enum members compare by identity; avoid repeated name hashing in dispatch.
-    __hash__ = object.__hash__
-
     TICK = auto()
     CHANNEL_TICK = auto()
     EXPIRE = auto()

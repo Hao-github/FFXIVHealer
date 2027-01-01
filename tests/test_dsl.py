@@ -10,10 +10,10 @@ from src.config import (
     SHIELD_PRIORITY, SHIELD_OVERWRITE_PRIORITY,
 )
 from src.skills.dsl import (
-    PARTY, SPELL, WEAPONSKILL, EventKind, Snapshot, SkillBook,
-    action_filter, apply, barrier, heal, hot, ms, on, previous_heal_fraction,
-    received, status, tick,
+    SkillBook, action_filter, apply, barrier, heal, healed, hot, ms, on,
+    previous_heal_fraction, received, status, status_trigger,
 )
+from src.skills.model import EventKind, Kind, Snapshot, Target
 
 
 class DefinitionTests(unittest.TestCase):
@@ -22,13 +22,20 @@ class DefinitionTests(unittest.TestCase):
         effect = heal(300)
         spec = book.spell("Adloquium", effect, single=True, heal_delay=.85)
         self.assertEqual((spec.id, spec.category, spec.cost, spec.heal_delay_ms),
-                         ("sch.adloquium", SPELL, "gcd", 850))
+                         ("sch.adloquium", Kind.SPELL, "gcd", 850))
         self.assertEqual(spec.effects, (effect,))
         self.assertEqual(spec.tags, {"healing_spell", "single_heal_spell"})
         @book.handler("Special Heal", key="special")
         def handler(ctx):
             pass
         self.assertEqual(handler.id, "sch.special")
+        self.assertEqual(handler.category, Kind.ABILITY)
+        self.assertEqual(str(handler.category), "ability")
+        self.assertEqual(book.ability("Earth's Reply").id, "sch.earths_reply")
+        with self.assertRaises(ValueError):
+            book.ability("")
+        with self.assertRaises(ValueError):
+            book.ability("Invalid", heal_delay=-1)
         self.assertEqual(handler.heal_delay_ms, DEFAULT_HEAL_DELAY_MS)
         with self.assertRaises(FrozenInstanceError):
             spec.cost = None
@@ -36,14 +43,14 @@ class DefinitionTests(unittest.TestCase):
     def test_action_filter(self):
         book = SkillBook("sch")
         spec = book.spell("Adloquium", single=True)
-        gate = action_filter(kind=SPELL, ids=(spec.id,), tags=("healing_spell",))
+        gate = action_filter(kind=Kind.SPELL, ids=(spec.id,), tags=("healing_spell",))
         self.assertTrue(gate.matches(spec))
         self.assertFalse(gate.matches(spec, magic=False))
-        self.assertTrue(action_filter(kind=WEAPONSKILL).matches(
-            book.skill("GCD", WEAPONSKILL)))
+        self.assertTrue(action_filter(kind=Kind.WEAPONSKILL).matches(
+            book.skill("GCD", Kind.WEAPONSKILL)))
 
     def test_status_and_rule_units(self):
-        rule = on(tick(), heal(100), cooldown=.6, consume=1, once=True)
+        rule = on(status_trigger(EventKind.TICK), heal(100), cooldown=.6, consume=1, once=True)
         spec = status("regen", 15, stacks=2, rules=(rule,), snapshot=Snapshot.BOTH)
         self.assertEqual((spec.duration_ms, spec.stacks), (15000, 2))
         self.assertEqual((rule.cooldown_ms, rule.consume, rule.once), (600, 1, True))
@@ -55,8 +62,8 @@ class DefinitionTests(unittest.TestCase):
         ctx = Mock()
         actor = object()
         ctx.targets.return_value = (actor,)
-        heal(300, PARTY)(ctx)
-        ctx.targets.assert_called_once_with(PARTY)
+        heal(300, Target.PARTY)(ctx)
+        ctx.targets.assert_called_once_with(Target.PARTY)
         ctx.heal.assert_called_once_with(300, actor, magic=None, tag=None)
         spec = status("buff", 10)
         apply(spec)(ctx)
@@ -80,7 +87,19 @@ class DefinitionTests(unittest.TestCase):
         self.assertTrue(received().condition(inst, event))
         self.assertFalse(received(hp_loss=True).condition(inst, event))
         self.assertTrue(received(reserved=True).condition(inst, event))
-        self.assertTrue(tick().condition(inst, event))
+        self.assertTrue(status_trigger(EventKind.TICK).condition(inst, event))
+
+    def test_healing_trigger_filters_source_and_holder(self):
+        inst = SimpleNamespace(source=object(), holder=object())
+        event = SimpleNamespace(actor=inst.source, target=inst.holder, direct=True)
+        condition = healed(by_source=True, to_holder=True).condition
+        self.assertTrue(condition(inst, event))
+        event.actor = object()
+        self.assertFalse(condition(inst, event))
+        self.assertTrue(healed(to_holder=True).condition(inst, event))
+        event.direct = False
+        self.assertFalse(healed(to_holder=True).condition(inst, event))
+        self.assertTrue(healed(to_holder=True, direct=False).condition(inst, event))
 
     def test_barrier_uses_previous_heal(self):
         target = SimpleNamespace(id="T1")
