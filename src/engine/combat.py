@@ -65,7 +65,7 @@ class StatusInstance:
     reserved: int | None = None  # Attack ID for a one-hit mitigation.
     source_multiplier: float = 1
     target_multiplier: float = 1
-    critical: bool = False
+    critical: bool | None = None  # Forced/manual outcome; None rolls at healing resolution.
 
     def event(self, kind, **kwargs):
         """Create an event addressed to this instance's UID."""
@@ -221,9 +221,12 @@ class EffectContext:
         return self._cast_flags
 
     def critical(self):
-        return any(m.force_crit for m in self.cast_modifiers()) or bool(self.params.get("critical", False))
+        """Preserve guaranteed or supplied outcomes; otherwise leave the roll undecided."""
+        if any(m.force_crit for m in self.cast_modifiers()):
+            return True
+        return bool(self.params["critical"]) if "critical" in self.params else None
 
-    def value(self, value, target, *, magic=None, tag=None):
+    def value(self, value, target, *, magic=None, tag=None, allow_crit=True):
         """Evaluate potency plus fixed HP; snapshot policy and magic govern modifiers."""
         potency, fixed = value(self, target) if callable(value) else (value, 0)
         crit = False
@@ -231,7 +234,11 @@ class EffectContext:
             snap = self.status is not None and self.status.spec.snapshot is not Snapshot.LIVE
             source = self.status.source_multiplier if snap else self.multiplier(
                 self.source, Direction.OUTGOING, tag=tag, magic=magic)
-            crit = self.status.critical if snap else self.critical()
+            if allow_crit:
+                crit = self.status.critical if snap else self.critical()
+                if crit is None:
+                    crit = (self.battle.crit_rate > 0
+                            and self.battle.crit_rng.random() < self.battle.crit_rate)
             incoming = (self.status.target_multiplier if snap and self.status.spec.snapshot is Snapshot.BOTH
                         else self.multiplier(target, Direction.INCOMING, tag=tag, magic=magic))
             potency *= self.source.potency * source * incoming
@@ -252,7 +259,7 @@ class EffectContext:
 
 class Battle:
     """Own actors, subscriptions and a deterministic millisecond event heap for one encounter."""
-    def __init__(self, actors, *, seed=None, tick_phase=None, observer=None,
+    def __init__(self, actors, *, seed=None, tick_phase=None, crit_rate=0.0, observer=None,
                  natural_regen=False,
                  record_events=True, observe_kinds=None):
         """Sample tick phases with seed; observation and log filters never disable mechanics."""
@@ -262,6 +269,11 @@ class Battle:
             raise ValueError("Duplicate actor ID")
         self.now = 0
         rng = Random(seed)
+        if not 0 <= crit_rate <= 1:
+            raise ValueError("crit_rate must be in [0, 1]")
+        self.crit_rate = crit_rate
+        # The independent stream never changes the sampled server tick phases.
+        self.crit_rng = Random(f"{seed!r}:critical" if seed is not None else None) if crit_rate else None
         phase = rng.randrange(3000)
         self.tick_phase = phase if tick_phase is None else ms(tick_phase)
         if not 0 <= self.tick_phase < 3000:
@@ -553,7 +565,9 @@ class Battle:
         key = self._key(spec,ctx.source)
         value = 0
         if spec.barrier is not None:
-            value = ctx.value(spec.barrier,target)[0] if barrier_override is None else barrier_override
+            # Pure shields cannot independently crit; heal-derived shields already include the roll.
+            value = (ctx.value(spec.barrier,target,allow_crit=False)[0]
+                     if barrier_override is None else barrier_override)
             if not value:
                 return
             if any(m.convert_barrier for m in ctx.cast_modifiers()):

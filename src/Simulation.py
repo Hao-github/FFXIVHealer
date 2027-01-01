@@ -30,8 +30,8 @@ def _options(value):
 
 class Simulation:
     """Bridge legacy player, raid and skill tables to a single Battle."""
-    def __init__(self,player_df,*,seed=None,tick_phase=None):
-        """Build actors with job defense defaults; seed/tick_phase control reproducibility."""
+    def __init__(self,player_df,*,seed=None,tick_phase=None,crit_rate=0.0):
+        """Build actors with job defense defaults; seed/tick_phase and crit_rate control reproducibility and random critical heals."""
         actors=[]
         for row in player_df.to_dict("records"):
             job=CATALOG.job(row["job"])
@@ -40,7 +40,7 @@ class Simulation:
                 float(row.get("magic_defense",job.magic_defense))))
         self.output=Output()
         self.evaluation=Evaluation()
-        self.battle=Battle(actors,seed=seed,tick_phase=tick_phase,
+        self.battle=Battle(actors,seed=seed,tick_phase=tick_phase,crit_rate=crit_rate,
                            observer=self._observe,
                            natural_regen=True)
         self.member=self.battle.actors
