@@ -128,7 +128,8 @@ class StatusSpec:
     source_independent: bool = False  # One slot per holder, regardless of source.
     display: bool = True  # Include the status in visible report snapshots.
     dispellable: bool = False  # Eligible for a generic cleanse effect.
-    periodic: Literal["heal", "damage"] | None = None  # Report metadata only.
+    periodic: Literal["heal", "damage"] | None = None  # Report category.
+    tick_value: float | None = None  # Constant heal potency (+) or snapshotted damage HP (-).
 
 @dataclass(frozen=True, slots=True)
 class SkillSpec:

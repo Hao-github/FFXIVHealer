@@ -5,7 +5,8 @@ import unittest
 from src.engine.combat import Actor, Battle
 from src.skills.dsl.book import SkillBook
 from src.skills.dsl.effects import (apply, bind_link, buff, cleanse, ground_hot, heal, hot,
-                                   max_hp_fraction, previous_heal_fraction, status)
+                                   max_hp_fraction, previous_heal_fraction, status,
+                                   periodic_damage as damage_status)
 from src.skills.dsl.model import Direction, EventKind, HealingModifier, Linked, Target
 from src.skills.dsl.triggers import on, status_trigger
 
@@ -50,7 +51,7 @@ class BattleTests(unittest.TestCase):
         battle = self.make_party(tick_phase=1000)
         a, _ = battle.actors
         battle.schedule(0, partial(battle.prepare_damage, a, 200, delay=2000,
-                                   dot=(60, 5000, "DoT", False)))
+                                   statuses=(damage_status(60, 5000, "DoT"),)))
         battle.run(0)
         a.magic_defense = 1
         battle.run(7000)
@@ -264,14 +265,14 @@ class BattleTests(unittest.TestCase):
         self.assertEqual(len(b.statuses), 3)
         self.assertEqual({inst.spec.id: inst.spec.periodic for inst in b.statuses.values()},
                          {"debuff": None, "regen": "heal", "DoT": "damage"})
-        self.assertEqual(len(battle._ticks), 2)
+        self.assertEqual(len(battle.subscriptions[EventKind.TICK]), 2)
         battle.cast(a, CLEANSE, b)
         self.assertEqual({inst.spec.id for inst in b.statuses.values()}, {"regen", "DoT"})
         battle.run(0)
         battle.cast(a, CLEANSE, b)
         battle.run(6000)
         self.assertFalse(b.statuses)
-        self.assertFalse(battle._ticks)
+        self.assertFalse(battle.subscriptions[EventKind.TICK])
         self.assertEqual([t for t,e in battle.events if e.name == "regen"
                           and e.kind is EventKind.HEAL_RESOLVED], [0,3000])
 
@@ -288,7 +289,7 @@ class BattleTests(unittest.TestCase):
         self.assertIs(next(iter(b.statuses.values())).source, a)
         battle.run(8000)
         self.assertFalse(b.statuses)
-        self.assertFalse(battle._ticks)
+        self.assertFalse(battle.subscriptions[EventKind.TICK])
 
 
     def test_random_crit_is_rolled_each_tick(self):

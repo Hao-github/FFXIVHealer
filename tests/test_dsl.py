@@ -74,7 +74,7 @@ assert not any(name.startswith(('src.engine', 'src.models', 'src.Simulation', 's
         ctx.targets.return_value = (actor,)
         heal(300, Target.PARTY)(ctx)
         ctx.targets.assert_called_once_with(Target.PARTY)
-        ctx.heal.assert_called_once_with(300, actor, magic=None, tag=None)
+        ctx.heal.assert_called_once_with(300, (actor,), magic=None, tag=None)
         spec = status("buff", 10)
         apply(spec)(ctx)
         ctx.apply.assert_called_once_with(spec, actor)
@@ -87,7 +87,7 @@ assert not any(name.startswith(('src.engine', 'src.models', 'src.Simulation', 's
                          ("regen", 18000, Snapshot.BOTH))
         self.assertEqual(spec.rules[0].triggers[0].kind, EventKind.TICK)
         spec.rules[0].effects[0](ctx)
-        ctx.heal.assert_called_once_with(250, actor, magic=None, tag=None)
+        ctx.heal.assert_called_once_with(250, (actor,), magic=None, tag=None)
 
     def test_damage_trigger(self):
         holder = object()
