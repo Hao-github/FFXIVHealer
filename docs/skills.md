@@ -54,10 +54,11 @@ damage reduction. Numeric healing values are potency, while formulas return
 | Building block | Meaning |
 |---|---|
 | `heal`, `barrier`, `buff`, `mit` | Direct recovery, shield or status |
-| `hot`, `ground_hot`, `channel_hot` | Shared tick, ground aura or separate channel |
+| `hot`, `ground_hot` | Shared tick or ground aura |
+| `channel_tick()` | Cast-relative channel rule |
 | `on(trigger, *effects)` | Status rule, optional cooldown/stack consumption |
 | `action_filter` | Match action category, stable IDs or semantic tags |
-| `delayed`, `stacked_barrier` | Threshold/expiry healing or independent shield refills |
+| `delayed` | Threshold/expiry healing |
 | `remove`, `settle` | Discard without expiry effects or explicitly release with effects |
 
 `Snapshot.LIVE` evaluates modifiers at settlement; `SOURCE` snapshots the
@@ -71,8 +72,10 @@ statuses one slot per holder regardless of caster.
 1. Locate the job's `SkillBook` declaration in the appropriate role file.
 2. Preserve the stable key and aliases; change the relevant data/builder.
 3. For an existing mechanic, prefer composing builders over adding a runtime
-   branch. A truly special handler may be a small function accepting a
-   single `EffectContext`; `@book.handler` turns it into a SkillSpec.
+   branch. Keep single-skill formulas and job-specific compositions in the job's
+   role file, e.g. Benediction, Essential Dignity, Synastry and Haima/Panhaima.
+   A special handler may be a small function accepting a single `EffectContext`;
+   `@book.handler` turns it into a SkillSpec.
 4. Add a regression test for timing, HP, shield or status behavior affected
    by the change. Run the complete suite.
 

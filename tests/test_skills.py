@@ -80,6 +80,34 @@ class RuleTests(unittest.TestCase):
         b.run(.5)
         self.assertEqual([v for _,v,_ in heals(b,target="target")],[1520])
 
+    def test_essential_dignity_hp_scaling(self):
+        for hp, expected in ((100000,4000),(65000,6500),(30000,9000),(10000,9000)):
+            with self.subTest(hp=hp):
+                b=Battle(actors("ast"),tick_phase=.5)
+                b.actors["target"].hp=hp
+                cast(b,0,"Essential Dignity")
+                b.run(0)
+                self.assertEqual([v for _,v,_ in heals(b,target="target")],[expected])
+
+    def test_fey_union_channel_and_toggle(self):
+        for toggle, expected in ((False,[3000,6000]),(True,[3000])):
+            b=Battle(actors("sch"),tick_phase=.5)
+            cast(b,0,"Aetherpact",duration=6)
+            if toggle:
+                cast(b,4,"Aetherpact")
+            b.run(7)
+            self.assertEqual([(t,v) for t,v,_ in heals(b,target="target")],
+                             [(t,2850) for t in expected])
+
+    def test_ending_clears_dance_partner(self):
+        b=Battle(actors("dnc"),tick_phase=.5)
+        cast(b,0,"Closed Position")
+        cast(b,1,"Curing Waltz","caster")
+        cast(b,2,"Ending","caster")
+        cast(b,3,"Curing Waltz","caster")
+        b.run(3)
+        self.assertEqual([t for t,_,_ in heals(b,target="other")],[1000,1000,3000])
+
     def test_global_ticks_shared_between_distinct_hots_and_dot(self):
         b=Battle(actors(),tick_phase=.5)
         cast(b,0,"Regen","target")

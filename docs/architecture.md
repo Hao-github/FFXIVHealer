@@ -156,7 +156,7 @@ a new interactive frontend is not part of this refactor.
 |---|---|
 | Job defense or evaluation potency; global combat defaults | `src/config/` |
 | Potency, duration, target, existing trigger or modifier | Job declaration |
-| New composition of existing mechanisms | DSL helper or a job-local effect |
+| New composition of existing mechanisms | Job-local effect; shared DSL helper only for reusable mechanics |
 | New shared settlement rule not expressible in the DSL | Model / Combat, DSL and tests |
 | New external input format or API | Adapter / Simulation |
 | New chart, score, persistence or interactive view | Reporting / UI / database |

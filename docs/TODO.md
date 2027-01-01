@@ -8,6 +8,8 @@
   canonical skill IDs, target selection, parameters, actual skill replacements and relevant
   action prerequisites; stateful legality checks require timeline order and cannot all be
   expressed as independent row checks.
+- Validate Fey Union channel duration at the input boundary, then remove its runtime
+  diagnostic wrapper and collection if no other consumer remains.
 - Preserve distinct spell, weaponskill and ability kinds; normalize recognized offensive inputs
   to GCD hit counts where appropriate. Do not model outgoing damage or damage-based lifesteal.
 - Choose one explicit encounter horizon; remove the legacy fixed-step argument and redundant
