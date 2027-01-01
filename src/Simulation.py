@@ -2,7 +2,7 @@ from functools import partial
 import pandas as pd
 from .utils import str_to_timestamp
 from .report.Output import Output
-from .report.Evaluation import Evaluation
+from .report.evaluation import Evaluation
 from .models.player import allPlayer, Player
 from .models.Event import Event
 from .models.Record import RecordQueue, Record
