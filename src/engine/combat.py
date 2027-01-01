@@ -12,7 +12,7 @@ from numbers import Real
 from random import Random
 from typing import Callable, NamedTuple
 
-from src.config import CRIT_MULTIPLIER, PET_COEFFICIENT, NATURAL_REGEN_RATIO
+from src.config import CRIT_MULTIPLIER, PET_COEFFICIENT
 from src.skills.model import *
 from src.skills.dsl import ms
 
@@ -471,9 +471,9 @@ class Battle:
             self._draining = False
 
     def _regen(self, actor):
-        """Restore the configured fraction of base HP on this actor's independent recovery phase."""
+        """Restore 1% of base HP on this actor's independent 3-second recovery phase."""
         if 0 < actor.hp < actor.max_hp:
-            raw = int(actor.base_hp*NATURAL_REGEN_RATIO)
+            raw = int(actor.base_hp*.01)
             before = actor.hp
             actor.hp = min(actor.max_hp,actor.hp+raw)
             self._publish(EventKind.HEAL_RESOLVED,actor,actor,amount=raw,

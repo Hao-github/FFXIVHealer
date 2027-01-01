@@ -8,5 +8,4 @@ with (CONFIG_DIR / "combat.toml").open("rb") as file:
 
 CRIT_MULTIPLIER = _combat["crit_multiplier"]
 PET_COEFFICIENT = _combat["pet_coefficient"]
-NATURAL_REGEN_RATIO = _combat["natural_regen_ratio"]
-HEAL_DELAY_MS = _combat["heal_delay_ms"]
+DEFAULT_HEAL_DELAY_MS = _combat["default_heal_delay_ms"]

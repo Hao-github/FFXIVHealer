@@ -15,5 +15,12 @@
 - Keep Battle focused on exact healing/mitigation settlement of validated, resolved actions.
   Maintain both full reporting and lightweight HP preview; do not create a second engine.
 
+## Skill-specific landing delays
+
+- Gather measured non-default healing landing delays and store only exceptions in a
+  separate table keyed by stable skill ID (milliseconds). Load the table at catalog
+  construction; unspecified skills inherit `default_heal_delay_ms` (currently 600 ms).
+  Preserve explicit skill-level delay overrides and avoid changing event settlement.
+
 Database/API and the interactive timeline are later work. Existing skill-mechanism regression
 and preview/full consistency tests should remain the baseline.

@@ -2,7 +2,7 @@
 The builders compile ordinary callables; Combat invokes them without a DSL interpreter."""
 import re
 from functools import partial
-from src.config import HEAL_DELAY_MS
+from src.config import DEFAULT_HEAL_DELAY_MS
 from .model import *
 
 SELF, SELECTED, HOLDER, PARTY = Target.SELF, Target.SELECTED, Target.HOLDER, Target.PARTY
@@ -193,7 +193,7 @@ def previous_heal_fraction(fraction, critical_only=False):
     return value
 
 def skill(job, key, name, category, *effects, aliases=(), tags=(), cost=None,
-          pet=False, heal_delay=HEAL_DELAY_MS/1000):
+          pet=False, heal_delay=DEFAULT_HEAL_DELAY_MS/1000):
     """Build a stable job.key action; heal_delay is seconds for triggered direct recovery."""
     if heal_delay < 0:
         raise ValueError("Healing delay cannot be negative")

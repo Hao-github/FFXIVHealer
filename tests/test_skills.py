@@ -43,6 +43,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual((scholar.physical_defense,scholar.magic_defense),(.84,.73))
         self.assertEqual((scholar.gcd_potency,scholar.ether_potency),(295,100))
         self.assertEqual(CATALOG.resolve("whm","Cure").heal_delay_ms,600)
+        self.assertEqual(SkillBook("whm").ability("Test",heal_delay=.85).heal_delay_ms,850)
 
     def test_skillbook_names_and_explicit_keys(self):
         book = SkillBook("whm")
@@ -104,6 +105,7 @@ class RuleTests(unittest.TestCase):
         self.assertEqual([t for t,e in b.events if e.kind is EventKind.DAMAGE_RECEIVED],
                          [-2500,500,3500])
         self.assertEqual(len(set(b.regen_phases.values())),3)
+        self.assertTrue(all(e.amount==1000 for _,e in b.events if e.name=="naturalHeal"))
         for id,phase in b.regen_phases.items():
             times=[t for t,e in b.events if e.name=="naturalHeal" and e.target.id==id]
             self.assertEqual(times,[x for x in range(-4000,5001) if x%3000==phase])

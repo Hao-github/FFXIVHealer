@@ -4,7 +4,7 @@
 
 Every battle samples one 3-second phase shared by ordinary HoT and DoT.
 Natural HP regeneration independently samples one 3-second phase per actor
-(1% of base HP per tick by default; configured in `src/config/combat.toml`). Negative timeline times are accepted before running;
+(1% of base HP per tick, a fixed mechanic). Negative timeline times are accepted before running;
 all phases are anchored to pull at 0 and continue across the countdown.
 Asylum and Sacred Soil heal immediately on placement before granting their own
 aura; subsequent shared ticks refresh its independent 5-second duration.
@@ -26,7 +26,8 @@ actual before/after HP and maximum HP at impact. Separate attacks tied at the
 same timestamp still resolve in timeline order. Group DoTs keep per-target
 tick ordering rather than introducing a second batch/synchronization model.
 
-Triggered direct healing has a per-skill `heal_delay` (seconds, default 0.6).
+Triggered direct healing has a per-skill `heal_delay` (seconds, default 0.6
+from `src/config/combat.toml`).
 For example, Bell damage at 10.0 s consumes its stack immediately and queues
 healing for 10.6 s; the actual effective healing depends on HP at 10.6 s.
 Raw healing is snapshotted when the reaction triggers, and an already queued

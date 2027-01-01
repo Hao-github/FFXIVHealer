@@ -37,8 +37,8 @@ Times are seconds or signed `mm:ss.sss` strings relative to pull; for example
 `-00:05.000`. Internally Battle uses integer milliseconds. Healing `potency`
 is the actor's coefficient per potency point. Defense factors are remaining
 damage multipliers. Edit `src/config/jobs.csv` for job defaults and evaluation
-potency costs, or `src/config/combat.toml` for critical, pet, natural recovery
-and default reactive healing delay values. Restart the process after editing
+potency costs, or `src/config/combat.toml` for critical and pet coefficients and the default
+reactive healing delay. Restart the process after editing
 configuration; individual skill delay overrides and actor-level coefficients
 remain supported by the engine.
 
