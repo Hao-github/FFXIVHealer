@@ -99,6 +99,21 @@ class RuleTests(unittest.TestCase):
             self.assertEqual([(t,v) for t,v,_ in heals(b,target="target")],
                              [(t,2850) for t in expected])
 
+    def test_earth_reply_heals_each_party_member_once(self):
+        for damaged,expected in ((False,3000),(True,5000)):
+            caster,target,other=actors("mnk")
+            b=Battle((target,caster,other),tick_phase=.5)
+            cast(b,0,"Riddle of Earth","caster")
+            if damaged:
+                b.schedule_damage(1,"caster",1000)
+            cast(b,2,"Earth's Reply","caster")
+            cast(b,3,"Earth's Reply","caster")
+            b.run(3)
+            for actor in (caster,target,other):
+                self.assertEqual([v for _,v,key in heals(b,target=actor.id)
+                                  if key=="mnk.earths_reply"],[expected])
+            self.assertNotIn(("earths_rumination","caster"),caster.statuses)
+
     def test_ending_clears_dance_partner(self):
         b=Battle(actors("dnc"),tick_phase=.5)
         cast(b,0,"Closed Position")
