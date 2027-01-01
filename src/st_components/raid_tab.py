@@ -1,3 +1,4 @@
+"""Legacy Streamlit encounter selection and read-only damage timeline display."""
 import json
 import pandas as pd
 import streamlit as st
@@ -11,6 +12,7 @@ MAGIC_COLOR = "#2599be"
 
 # 创建解析 JSON 字符串的函数
 def parse_extra_info(json_str):
+    """Format DoT JSON as a short tooltip for the read-only table."""
     try:
         dot_data = json.loads(json_str)
         name = dot_data.get("name", "")
@@ -23,6 +25,7 @@ def parse_extra_info(json_str):
 
 # 定义样式函数
 def apply_style(row):
+    """Color damage event names by physical or magical damage type."""
     style = {}
     if row["type"] == "physics":
         style["name"] = f"color: {PHYSICS_COLOR};"
@@ -33,6 +36,7 @@ def apply_style(row):
 
 # 获取副本时间轴数据
 def get_raid_table(db_handler: DatabaseHandler) -> pd.DataFrame:
+    """Select an encounter, read its timeline and display it without editing."""
     raid_list = ["p9s"]
     raid = st.sidebar.selectbox("选择副本", raid_list, key="raid_choice")
 

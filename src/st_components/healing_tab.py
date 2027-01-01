@@ -1,3 +1,4 @@
+"""Legacy Streamlit healing timeline upload, table editing and explicit saving."""
 import pandas as pd
 import streamlit as st
 
@@ -5,12 +6,7 @@ from src.st_components.database_handler import DatabaseHandler
 
 
 def upload_file(db_handler: DatabaseHandler) -> pd.DataFrame:
-    """
-    上传并读取奶轴文件。
-
-    Returns:
-        pd.DataFrame: 读取的奶轴数据。
-    """
+    """Read the uploaded Excel timeline, or fall back to the existing database table."""
     uploaded_file = st.sidebar.file_uploader("在这里上传你的奶轴")
     if not uploaded_file:
         
@@ -21,15 +17,7 @@ def upload_file(db_handler: DatabaseHandler) -> pd.DataFrame:
 
 
 def edit_healing_df(df: pd.DataFrame, members) -> pd.DataFrame:
-    """
-    编辑奶轴 DataFrame。
-
-    Args:
-        df (pd.DataFrame): 待编辑的 DataFrame。
-
-    Returns:
-        pd.DataFrame: 编辑后的 DataFrame。
-    """
+    """Edit the timeline with member choices and signed time validation."""
     return st.data_editor(
         df,
         key="healing_df_editor",
@@ -68,12 +56,7 @@ def edit_healing_df(df: pd.DataFrame, members) -> pd.DataFrame:
 
 
 def get_healing_table(db_handler: DatabaseHandler, members) -> pd.DataFrame:
-    """
-    获取并编辑奶轴数据。
-
-    Returns:
-        pd.DataFrame: 编辑后的奶轴数据。
-    """
+    """Load/edit the timeline and replace the legacy table only on Save."""
     # 上传文件并读取数据
     df = upload_file(db_handler)
 

@@ -1,3 +1,4 @@
+"""Integration regressions for the legacy DataFrame adapter and report snapshots."""
 import unittest
 
 import pandas as pd

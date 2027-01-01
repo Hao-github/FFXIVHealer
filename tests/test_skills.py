@@ -1,3 +1,4 @@
+"""Mechanism, catalog and full-versus-preview regression tests for the healing engine."""
 import unittest
 from dataclasses import FrozenInstanceError, replace
 

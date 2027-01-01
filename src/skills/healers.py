@@ -1,13 +1,11 @@
-"""Healing effects for WHM, SCH, AST and SGE (level 100 PvE).
-
-Explicitly named lower-level actions retain their respective tooltip values.
-Spatial effects assume all party members are in range.
-"""
+"""Healing/defensive declarations and local exceptional effects for WHM, SCH, AST and SGE.
+Explicit lower-level actions retain their own tooltip values; party range is assumed."""
 from .dsl import *
 
 whm, sch, ast, sge = map(SkillBook, ("whm", "sch", "ast", "sge"))
 
 def shield_after(id, ratio, target=SELECTED, *, group=None, critical_only=False):
+    """Build a 30-second shield from the uncapped previous heal, optionally crit-only."""
     return barrier(id, previous_heal_fraction(ratio, critical_only), 30, target,
                    barrier_group=group)
 
@@ -19,6 +17,7 @@ BELL = status("bell", 20, stacks=5, rules=(
 
 @whm.handler("Liturgy of the Bell")
 def bell_cast(ctx):
+    """Place Bell if absent, otherwise release its remaining stacks."""
     if inst := ctx.find("bell",ctx.source):
         ctx.release(inst)
     else:
@@ -68,6 +67,7 @@ ET_ACTIONS = action_filter(ids=("sch.adloquium","sch.succor","sch.concitation",
                                 "sch.manifestation","sch.accession"))
 
 def spread_galvanize(ctx):
+    """Copy the selected Galvanize's remaining shield and duration to the party."""
     if (found := ctx.find("galvanize",ctx.selected)) and found.barrier:
         remaining = (found.expires_at-ctx.now)/1000
         for actor in ctx.targets(PARTY):
@@ -76,6 +76,7 @@ def spread_galvanize(ctx):
 
 def fey_union(ctx):
     # The supplied channel length is intentional; the fairy gauge/AI is outside this pass.
+    """Toggle the fairy channel using the realized duration supplied by the timeline."""
     existing = next(iter(ctx.statuses("fey_union",PARTY)),None)
     if existing:
         ctx.discard(existing)
@@ -89,6 +90,7 @@ def fey_union(ctx):
 cancel_union = remove("fey_union",PARTY)
 
 def energy_drain(ctx):
+    """Recover from actual outgoing damage using an explicitly configured fraction."""
     damage = ctx.params.get("damage")
     fraction = ctx.battle.lifesteal_fractions.get(ctx.skill.id)
     if damage is None or fraction is None:
@@ -97,6 +99,7 @@ def energy_drain(ctx):
         ctx.fixed(damage*fraction,ctx.source)
 
 def fairy(name, *effects, **kwargs):
+    """Declare a pet ability, cancel Fey Union and require the fairy to be available."""
     return sch.ability(name,cancel_union,*effects,pet=True,forbids=("dissipation",),**kwargs)
 
 SCH = (
@@ -148,13 +151,16 @@ SCH = (
 
 # Astrologian
 def store_macro_damage(ctx):
+    """Accumulate incoming damage for Macrocosmos's later recovery."""
     ctx.status.stored += ctx.event.amount or 0
 
 def macro_recovery(ctx):
+    """Combine the potency heal with half the stored incoming damage."""
     raw = ctx.value(200,ctx.holder)[0]+ctx.status.stored*.5
     ctx.fixed(min(ctx.holder.max_hp,raw))
 
 def neutral_shield(ctx, ratio, target):
+    """Add the Aspected spell's shield only under Neutral Sect."""
     if ctx.find("neutral_sect",ctx.source):
         ctx.execute(shield_after("neutral_sect_shield",ratio,target))
 
@@ -177,6 +183,7 @@ HOROSCOPE = status("horoscope",10,rules=(
 
 def collective(ctx):
     # Timeline specifies realized channel duration when the action is held.
+    """Apply the initial buffs and optionally channel for the supplied duration."""
     duration = max(0,min(18,float(ctx.params.get("duration") or 0)))
     pulses = (mit("collective_unconscious",10,.9,PARTY),hot("wheel_of_fortune",100,15,PARTY))
     ctx.execute(*pulses)
@@ -188,6 +195,7 @@ def collective(ctx):
         )),SELF))
 
 def horoscope(ctx):
+    """Place Horoscope or settle its existing normal/enhanced statuses."""
     if any(ctx.statuses(id,PARTY) for id in ("horoscope","horoscope_helios")):
         ctx.execute(settle("horoscope",PARTY),settle("horoscope_helios",PARTY))
     else:
@@ -239,6 +247,7 @@ AST = (
 
 # Sage
 def pepsis(ctx):
+    """Consume the caster's eligible Eukrasian shields for recovery."""
     for actor in ctx.targets(PARTY):
         for id,potency in (("eukrasian_diagnosis",450),("eukrasian_prognosis",350)):
             if (inst := ctx.find(id,actor)) and inst.barrier:

@@ -1,4 +1,4 @@
-"""Existing timeline API backed exclusively by the V2 skill catalog and engine."""
+"""Legacy DataFrame adapter: convert timeline rows to Battle events and collect reports."""
 import json
 
 import pandas as pd
@@ -10,12 +10,15 @@ from .report.Output import Output
 from .report.evaluation import Evaluation
 
 def _present(value):
+    """Recognize missing scalar values without applying pandas NA checks to containers."""
     return value is not None and (not pd.api.types.is_scalar(value) or not pd.isna(value))
 
 def _time(value):
+    """Normalize a signed timestamp string or numeric seconds."""
     return str_to_timestamp(value) if isinstance(value,str) else float(value)
 
 def _options(value):
+    """Copy/parse optional JSON-object parameters from a timeline row."""
     if not _present(value) or value == "":
         return {}
     if isinstance(value,dict):
@@ -26,7 +29,9 @@ def _options(value):
     return result
 
 class Simulation:
+    """Bridge legacy player, raid and skill tables to a single Battle."""
     def __init__(self,player_df,*,seed=None,tick_phase=None,lifesteal_fractions=None):
+        """Build actors with job defense defaults; seed/tick_phase control reproducibility."""
         actors=[]
         for row in player_df.to_dict("records"):
             job=CATALOG.job(row["job"])
@@ -42,9 +47,11 @@ class Simulation:
         self._end=None
 
     def _extend(self,time):
+        """Track the latest external input endpoint, including DoT duration."""
         self._end=time if self._end is None else max(self._end,time)
 
     def add_raid_timeline(self,raid_df):
+        """Schedule boss preparation and impact; an absent/party target means all actors."""
         for row in raid_df.to_dict("records"):
             time=_time(row["prepare_time"])
             delay=float(row["delay"]) if _present(row.get("delay")) else 0
@@ -65,6 +72,7 @@ class Simulation:
         return self
 
     def add_healing_timeline(self,healing_df):
+        """Resolve skill IDs/aliases and schedule casts; explicit fields override kwargs."""
         for row in healing_df.to_dict("records"):
             time=_time(row["time"])
             source=str(row["user"])
@@ -82,12 +90,13 @@ class Simulation:
         return self
 
     def _observe(self,battle,event):
+        """Update evaluation and capture non-HP_CHANGED snapshots for the legacy report."""
         self.evaluation.update(event,battle.now/1000)
         if event.kind is not EventKind.HP_CHANGED:
             self.output.add_snapshot(battle.now/1000,battle.actors,event,battle.dots)
 
     def run(self,step=None,*,until=None):
-        """Compatibility: the old step parameter is accepted but no longer used."""
+        """Run through until (seconds), or the last external endpoint; legacy step is ignored."""
         end=self._end if until is None else until
         if end is not None:
             self.battle.run(end)

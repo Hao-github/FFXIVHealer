@@ -1,4 +1,4 @@
-"""Run with python -m benchmarks.preview; no extra dependencies required."""
+"""Synthetic eight-player HP-preview benchmark; run with python -m benchmarks.preview."""
 from statistics import median
 from time import perf_counter
 import json
@@ -10,6 +10,7 @@ JOBS = ("whm","sge","war","pld","sam","drg","dnc","blm")
 
 
 def simulate(duration, *, preview, heavy=False):
+    """Build a repeatable encounter and serialize its observed HP points."""
     points = []
     def observe(b,e):
         if e.kind is EventKind.HP_CHANGED:
@@ -60,6 +61,7 @@ def simulate(duration, *, preview, heavy=False):
 
 
 def main():
+    """Compare median timings and assert identical HP payloads in both recording modes."""
     for duration,heavy in ((300,False),(480,False),(600,False),(900,False),(600,True)):
         expected,_ = simulate(duration,preview=False,heavy=heavy)
         for preview in (False,True):

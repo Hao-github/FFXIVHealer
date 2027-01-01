@@ -1,4 +1,4 @@
-"""Public skill catalog API."""
+"""Public skill API: expose the shared catalog and immutable job/skill definitions."""
 from .registry import CATALOG, JOBS, Catalog, JobSpec
 from .model import SkillSpec
 

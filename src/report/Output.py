@@ -1,3 +1,4 @@
+"""Legacy reporting: capture HP and visible statuses from events and build the HP chart."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -34,16 +35,19 @@ function customTooltip(params) {
 
 @dataclass
 class Snapshot:
+    """Captured report row: timestamp, combat event and per-player display state."""
     time: float
     event: CombatEvent
     player_info: dict[str, Any] = field(default_factory=dict)
 
 
 class Output:
+    """Collect full snapshots for the legacy HP chart."""
     def __init__(self) -> None:
         self.snapshot_list: list[Snapshot] = []
 
     def add_snapshot(self, time: float, player_list: dict[str, Actor], event: CombatEvent, dots=None):
+        """Capture HP plus remaining visible status/DoT durations; time is in seconds."""
         dots = dots or {}
         player_info = {
             name: {
@@ -61,6 +65,7 @@ class Output:
         self.snapshot_list.append(Snapshot(round(time, 2), event, player_info))
 
     def show_line(self):
+        """Render the collected snapshots as an interactive pyecharts line chart."""
         from pyecharts.charts import Line
         from pyecharts.commons.utils import JsCode
         import pyecharts.options as opts

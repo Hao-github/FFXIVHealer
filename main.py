@@ -1,3 +1,4 @@
+"""Legacy Streamlit entry point: collect timeline tables, run Simulation and display reports."""
 import streamlit as st
 from streamlit.components.v1 import html
 
@@ -9,6 +10,7 @@ from src.st_components.healing_tab import get_healing_table
 
 
 def main():
+    """Render the legacy tabs and run the simulation only when requested."""
     db_handler = DatabaseHandler()
     player_df = get_players_df(db_handler)
     raid_tab, healing_tab, result_tab, other_tab = st.tabs(

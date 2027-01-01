@@ -1,8 +1,9 @@
-"""Self/party healing, triggered healing and defensive skills for DPS jobs."""
+"""DPS healing, shields, mitigation and local triggered-healing effects; no DPS rotation."""
 from .dsl import *
 
 def lifesteal(ctx):
     # The guide does not expose coefficients. Do not invent a damage formula.
+    """Use actual triggering hit damage and a configured/default coefficient."""
     if ctx.event and ctx.event.amount is not None:
         fraction = ctx.battle.lifesteal_fractions.get(ctx.skill.id,.1)
         if fraction is not None:
@@ -27,6 +28,7 @@ SHARED = tuple(book.ability("Second Wind",heal(800,SELF))
         for book in map(SkillBook, CASTERS))
 
 def earth_reply(ctx):
+    """Consume Earth Rumination and heal based on the active resolve status."""
     if not ctx.find("earths_rumination",ctx.source):
         return
     potency = 500 if ctx.find("earths_resolve",ctx.source) else 300
@@ -37,15 +39,18 @@ def earth_reply(ctx):
     ctx.execute(remove("earths_rumination",SELF))
 
 def dance_waltz(ctx):
+    """Heal around the dancer and, if linked, the partner under the range assumption."""
     ctx.execute(heal(300,PARTY))
     # In the no-position model both centres cover the party independently.
     if ctx.targets(Linked("dance_partner")):
         ctx.execute(heal(300,PARTY))
 
 def end_partner(ctx):
+    """Clear the dance-partner link."""
     ctx.source.links.pop("dance_partner",None)
 
 def improvisation(ctx):
+    """Start periodic HoT refresh and channel state; duration controls planned release."""
     requested=ctx.params.get("duration")
     duration=15 if requested is None else max(0,min(15,float(requested)))
     pulse = hot("improvisation",100,15,PARTY)
@@ -60,6 +65,7 @@ def improvisation(ctx):
     )),SELF))
 
 def improvised_barrier(ctx):
+    """Compute shield ratio from elapsed three-second rhythm stacks."""
     stacks=min(4,(ctx.now-ctx.status.applied_at)//3000)
     ratio=(.05,.06,.07,.08,.10)[stacks]
     ctx.execute(barrier("improvised_finish",max_hp_fraction(ratio),30,PARTY))

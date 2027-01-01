@@ -1,8 +1,9 @@
-"""Evaluation uses generic action metadata, not specific jobs or slot names."""
+"""Existing event-based evaluation using generic action metadata, not job-specific checks."""
 from src.engine.combat import EventKind
 from src.skills import CATALOG
 
 class Evaluation:
+    """Accumulate existing GCD cost, cooperation and death warnings; tolerance is reserved."""
     def __init__(self):
         self.gcd_cost=0.0
         self.cooperation=0
@@ -10,6 +11,7 @@ class Evaluation:
         self.warnings=[]
 
     def update(self,event,time):
+        """Update relevant counters from the event; time is seconds relative to pull."""
         if event.kind is EventKind.ACTION_RESOLVED and event.actor and event.skill:
             job=CATALOG.job(event.actor.job)
             if time>0 and event.cost:
@@ -21,4 +23,5 @@ class Evaluation:
             self.warning_danger(event.target,time)
 
     def warning_danger(self,player,time):
+        """Record a death warning for the actor and timestamp."""
         self.warnings.append(f"{player.id}在{round(time,2)}死亡")

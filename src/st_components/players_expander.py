@@ -1,3 +1,4 @@
+"""Legacy Streamlit party configuration and persistence of role, HP and potency inputs."""
 import pandas as pd
 import streamlit as st
 
@@ -9,6 +10,7 @@ player_db_str = "test_player_info"
 
 
 def get_players_df(db_handler: DatabaseHandler):
+    """Edit team configuration in session state; persist the table only on Save."""
     default_df = db_handler.query(f"SELECT * FROM {player_db_str}")
     if "player_df" not in st.session_state:
         st.session_state["player_df"] = default_df

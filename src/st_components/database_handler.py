@@ -1,9 +1,11 @@
+"""Legacy PostgreSQL adapter for timeline tables and translated skill names."""
 import pandas as pd
 from sqlalchemy import create_engine
 import configparser
 
 
 class DatabaseHandler:
+    """Read and replace legacy database tables; connection settings come from config.ini."""
     def __init__(self, config_file="config.ini"):
         # 创建 ConfigParser 对象
         self.config = configparser.ConfigParser()
@@ -24,12 +26,15 @@ class DatabaseHandler:
         )
 
     def query(self, query_string: str):
+        """Read a SQL query into a DataFrame."""
         return pd.read_sql_query(query_string, self.engine)
 
     def add_to_database(self, df: pd.DataFrame, name: str):
+        """Replace the named legacy table with the supplied frame."""
         df.to_sql(name, self.engine, if_exists="replace", index=False)
 
     def query_chinese_healing_timeline(self):
+        """Read existing timeline rows joined to English skill names."""
         x = r"""SELECT
     en_name AS "name","time","target",duration,"user",kwargs
     FROM

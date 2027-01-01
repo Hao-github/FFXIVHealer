@@ -1,20 +1,24 @@
-"""Tank healing and defensive declarations. Combo success comes from the timeline."""
+"""Tank healing, mitigation and invulnerability declarations plus local effects.
+The timeline supplies combo success and landed hits; no rotation is calculated here."""
 from .dsl import *
 
 pld, war, drk, gnb = map(SkillBook, ("pld", "war", "drk", "gnb"))
 
 def on_combo(*effects):
+    """Run effects only when the timeline confirms a landed combo; combo defaults to true."""
     def handler(ctx):
         if ctx.hit_count and ctx.params.get("combo",True):
             ctx.execute(*effects)
     return handler
 
 def clemency(ctx):
+    """Heal the target and return half the uncapped amount to the caster when different."""
     raw = ctx.heal(1000,ctx.selected)
     if ctx.selected is not ctx.source:
         ctx.fixed(raw*.5,ctx.source)
 
 def intervention(ctx):
+    """Select mitigation strength from active defensive buffs and apply follow-ups."""
     bonus = any(ctx.find(id,ctx.source) for id in ("rampart","guardian","sentinel"))
     ctx.execute(mit("intervention",8,.8 if bonus else .9,SELECTED),
                 mit("knights_resolve",4,.9,SELECTED),
@@ -40,6 +44,7 @@ PLD = (
                        "Blade of Truth","Blade of Valor"))
 
 def shake_it_off(ctx):
+    """Consume eligible self buffs to increase the party shield, then heal and add HoT."""
     n=0
     for id in ("thrill_of_battle","damnation","vengeance","bloodwhetting"):
         if inst := ctx.find(id,ctx.source):
@@ -49,6 +54,7 @@ def shake_it_off(ctx):
                 heal(300,PARTY),hot("shake_it_off_hot",100,15,PARTY))
 
 def nascent_heal(ctx):
+    """Heal the source per hit and copy the amount to its linked partner."""
     raw=ctx.heal(400,ctx.source,magic=False)
     for actor in ctx.targets(Linked("nascent_flash")):
         if actor is not ctx.source:
@@ -80,6 +86,7 @@ WAR = (
 
 # Living Dead's survival constraint is a local status rule rather than an engine job check.
 def walking_recovered(ctx):
+    """Accumulate healing toward the max-HP threshold, then transition to Undead Rebirth."""
     if ctx.status is None or ctx.event is None:
         return
     ctx.status.stored += ctx.event.amount or 0
@@ -88,10 +95,12 @@ def walking_recovered(ctx):
         ctx.execute(apply(status("undead_rebirth",remaining,hp_floor=1),SELF),remove())
 
 def abyssal_drain(ctx):
+    """Heal once for each landed hit provided by the action timeline."""
     for _ in range(ctx.hit_count):
         ctx.heal(500,ctx.source)
 
 def walking_expired(ctx):
+    """Resolve failed Walking Dead by knocking out the holder."""
     ctx.battle.knock_out(ctx.holder)
 
 WALKING_DEAD = status("walking_dead",10,hp_floor=1,rules=(
@@ -121,12 +130,14 @@ DRK = (
 )
 
 def copy_brutal(ctx):
+    """Copy a remaining Brutal Shell shield to the selected other actor."""
     if (ctx.selected is not ctx.source
             and (inst := ctx.find("brutal_shell",ctx.source)) and inst.barrier):
         ctx.battle.copy_barrier(ctx,inst,ctx.selected,30)
 
 def superbolide(ctx):
     # Tooltip: reduces current HP by 50% of maximum HP.
+    """Subtract half of maximum HP from current HP, preserving at least 1 HP."""
     ctx.battle.set_hp(ctx.source,max(1,ctx.source.hp-ctx.source.max_hp//2))
 
 GNB = (
