@@ -290,9 +290,12 @@ class RuleTests(unittest.TestCase):
         b.schedule_damage(1,"target",1000)
         cast(b,2,"Deployment Tactics")
         b.run(2)
-        t=b.actors["target"]
-        self.assertEqual(next(s.barrier for s in t.statuses.values() if s.barrier),4400)
-        self.assertEqual(next(s.barrier for s in b.actors["other"].statuses.values() if s.barrier),4400)
+        for actor in b.actors.values():
+            shield=actor.statuses["galvanize","caster"]
+            self.assertEqual((shield.barrier,shield.expires_at),(4400,30000))
+        b.run(30)
+        self.assertTrue(all(("galvanize","caster") not in actor.statuses
+                            for actor in b.actors.values()))
 
     def test_zoe_consumes_once_per_group(self):
         b=Battle(actors("sge"),tick_phase=.5)
@@ -416,10 +419,15 @@ class RuleTests(unittest.TestCase):
         b.run(2)
         self.assertEqual(b.actors["target"].hp,95000)
 
-    def test_damage_based_lifesteal_is_out_of_scope(self):
-        for job,name in (("drg","Life Surge"),("sch","Energy Drain")):
-            with self.assertRaises(ValueError):
-                CATALOG.resolve(job,name)
+    def test_energy_drain_uses_fixed_healing_potency(self):
+        b=Battle(actors("sch"),tick_phase=.5)
+        cast(b,1,"Energy Drain","target")
+        b.run(1)
+        self.assertEqual(heals(b,target="caster"),[(1000,330,"sch.energy_drain")])
+        self.assertFalse(heals(b,target="target"))
+        self.assertIsNone(CATALOG.resolve("sch","Energy Drain").cost)
+        with self.assertRaises(ValueError):
+            CATALOG.resolve("drg","Life Surge")
 
     def test_raid_damage_batch_is_order_independent(self):
         for reverse in (False,True):

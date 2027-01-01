@@ -60,7 +60,8 @@ independent 15-second shield lifetimes after each refill.
   supplied realized/planned channel duration, refresh their aura periodically,
   and cancel on other recorded actions. Movement requires explicit timeline
   input; no positional simulation. Fairy channel duration is supplied externally.
-- Damage-based lifesteal from Life Surge, Energy Drain and Bloodbath is excluded.
+- Energy Drain uses a fixed 33 healing potency approximation; no outgoing damage is simulated.
+  Damage-based lifesteal from Life Surge and Bloodbath is excluded.
   GCD hit counts remain available for healing triggers.
 - No claim is made that all game snapshot timing, shield priority, damage
   transfer (Cover), physical block/parry, per-attack trigger eligibility or

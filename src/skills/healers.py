@@ -75,8 +75,7 @@ def spread_galvanize(ctx):
     if (found := ctx.find("galvanize",ctx.selected)) and found.barrier:
         remaining = (found.expires_at-ctx.battle.now)/1000
         for actor in ctx.targets(PARTY):
-            if actor is not ctx.selected:
-                ctx.battle.copy_barrier(ctx,found,actor,remaining)
+            ctx.battle.copy_barrier(ctx,found,actor,remaining)
 
 def fey_union(ctx):
     # The supplied channel length is intentional; the fairy gauge/AI is outside this pass.
@@ -112,6 +111,7 @@ SCH = (
           shield_after("catalyze",1.8,critical_only=True),single=True),
     sch.spell("Accession",heal(240,PARTY),
           shield_after("galvanize",1.8,PARTY,group="gcd_healing_barrier")),
+    sch.ability("Energy Drain",heal(33,SELF),tags=("attack",)),  # Approximate lifesteal as potency.
     sch.ability("Lustrate",heal(600),cost="ether"),
     sch.ability("Indomitability",heal(400,PARTY),cost="ether"),
     sch.ability("Excogitation",delayed("excogitation",800,45,threshold=.5),cost="ether"),
