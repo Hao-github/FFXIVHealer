@@ -1,5 +1,6 @@
 """One catalog for all jobs. Upper layers work with IDs and aliases only."""
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from types import MappingProxyType
 import re
 
@@ -9,6 +10,7 @@ from .healers import SKILLS as HEALER_SKILLS
 from .tanks import SKILLS as TANK_SKILLS
 from .dps import SKILLS as DPS_SKILLS
 
+@lru_cache(maxsize=4096)
 def normalize(name):
     return re.sub(r"[^a-z0-9]", "", name.lower())
 

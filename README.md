@@ -43,6 +43,39 @@ are not treated as offensive GCDs. Each successful weapon hit triggers
 Bloodwhetting; Kardia triggers once per successful offensive spell GCD, not
 per enemy. A generic GCD deliberately does not validate a rotation.
 
+
+## Interactive HP preview
+
+The default Battle keeps its full event log and notifies its observer of every
+emitted event, as before. For a drag preview, opt out of the log and observe
+only HP changes, with the same battle rules and a fixed random seed:
+
+```python
+from src.engine.combat import Actor, Battle, EventKind
+
+points = []
+battle = Battle([Actor("H1", "whm", 100000, 100)], seed=42,
+                natural_regen=True, record_events=False,
+                observe_kinds=(EventKind.HP_CHANGED,),
+                observer=lambda b, e: points.append(
+                    (b.now, e.target.id, e.hp_after, e.max_hp)))
+battle.schedule_damage(10, None, 50000)
+battle.run(15)
+```
+
+Times in the resulting points are integer milliseconds. Include initial HP
+from the actor configuration when drawing a curve. Use a fresh Battle for
+each edited timeline; no checkpointing or reduced-precision simulation is
+involved. `record_events` controls the log and `observe_kinds` filters the
+observer only; neither disables internal subscriptions. CombatEvent is an
+immutable NamedTuple, so use field attributes or `_asdict()` instead of
+dataclass-specific introspection. The existing Simulation/Output interface
+is unchanged.
+
+Run `python -m benchmarks.preview` for a synthetic eight-player benchmark
+with fixed phases; it prints median wall time and verifies that preview
+and full-log HP points agree. Results are machine- and timeline-dependent.
+
 ## Settlement
 
 Every battle samples one 3-second phase shared by ordinary HoT and DoT.

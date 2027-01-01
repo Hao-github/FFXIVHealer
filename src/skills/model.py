@@ -32,6 +32,9 @@ class Snapshot(Enum):
     BOTH = auto()
 
 class EventKind(Enum):
+    # Plain Enum members compare by identity; avoid repeated name hashing in dispatch.
+    __hash__ = object.__hash__
+
     TICK = auto()
     CHANNEL_TICK = auto()
     EXPIRE = auto()

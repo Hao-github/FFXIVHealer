@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import FrozenInstanceError, replace
 
-from src.engine.combat import Actor, Battle, EventKind
+from src.engine.combat import Actor, Battle, CombatEvent, EventKind
 from src.skills import CATALOG, JOBS
 from src.skills.dsl import SkillBook, heal, skill, SPELL, SELECTED
 
@@ -580,6 +580,63 @@ class RuleTests(unittest.TestCase):
         self.assertFalse(any(s.spec.id=="improvised_finish" for a in b.actors.values()
                              for s in a.statuses.values()))
         self.assertEqual([t for t,_,_ in heals(b,target="target")],[500,3500,6500,9500,12500])
+
+
+class PreviewTests(unittest.TestCase):
+    def test_all_skills_preview_matches_full(self):
+        def hp_event(time,event):
+            return (time,event.target.id,event.hp_before,event.hp_after,event.max_hp)
+
+        def state(b):
+            return (
+                [(a.id,a.hp,a.max_hp,dict(a.links),
+                  [(s.uid,s.spec.id,s.source.id,s.expires_at,s.stacks,s.barrier,
+                    s.original_barrier,s.stored,s.reserved,s.last_fired,
+                    s.source_multiplier,s.target_multiplier,s.critical)
+                   for s in a.statuses.values()]) for a in b.actors.values()],
+                b.dots,b.diagnostics,b.regen_phases,b.tick_phase,
+            )
+
+        prerequisites = {"divine_grace":"Temperance","suntouched":"Neutral Sect",
+                         "seraphism_active":"Seraphism","rising_rhythm":"Improvisation",
+                         "tempera_coat":"Tempera Coat"}
+        for spec in CATALOG.by_id.values():
+            with self.subTest(skill=spec.id):
+                points = []
+                full = Battle(actors(spec.job),seed=42,natural_regen=True)
+                preview = Battle(actors(spec.job),seed=42,natural_regen=True,
+                                 record_events=False,observe_kinds=(EventKind.HP_CHANGED,),
+                                 observer=lambda b,e: points.append(hp_event(b.now,e)))
+                for b in (full,preview):
+                    if spec.requires:
+                        cast(b,-2,prerequisites[spec.requires],"caster",duration=6)
+                    cast(b,1,spec.id,duration=6,damage=1000,hits=3)
+                    b.schedule_damage(2,None,12000)
+                    b.schedule_raid_damage(3,2,None,25000,
+                                           dot={"duration":9,"value":2500,"name":"bleed"})
+                    b.schedule_damage(8,"caster",24000)
+                    b.run(4).run(45)
+                self.assertEqual(points,[hp_event(t,e) for t,e in full.events
+                                         if e.kind is EventKind.HP_CHANGED])
+                self.assertEqual(state(preview),state(full))
+                self.assertFalse(preview.events)
+
+    def test_observation_is_independent_of_recording(self):
+        event = CombatEvent(EventKind.HP_CHANGED)
+        with self.assertRaises(AttributeError):
+            event.kind = EventKind.TICK
+        for record in (False,True):
+            for kinds in (None,(),(EventKind.HP_CHANGED,)):
+                with self.subTest(record=record,kinds=kinds):
+                    received = []
+                    b = Battle(actors(),record_events=record,observe_kinds=kinds,
+                               observer=lambda b,e: received.append(e.kind))
+                    b.damage("target",1000)
+                    expected = [EventKind.DAMAGE_RECEIVED,EventKind.HP_CHANGED]
+                    self.assertEqual(received,[k for k in expected if kinds is None or k in kinds])
+                    self.assertEqual([e.kind for _,e in b.events],expected if record else [])
+                    with self.assertRaisesRegex(ValueError,"in the past"):
+                        b.schedule_damage(-1,"target",1000)
 
 if __name__=="__main__":
     unittest.main()
