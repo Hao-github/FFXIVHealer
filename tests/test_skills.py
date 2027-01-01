@@ -134,6 +134,28 @@ class RuleTests(unittest.TestCase):
         b.run(0)
         self.assertEqual(len(heals(b,target="target")),1)
 
+    def test_temperance_mitigation_refresh_lingers_after_healing_buff(self):
+        for phase in (0,1,2.5):
+            with self.subTest(phase=phase):
+                a,t,o=actors()
+                b=Battle((a,t,o),tick_phase=phase)
+                cast(b,0,"Temperance")
+                cast(b,19.9,"Cure")
+                cast(b,20,"Cure")
+                end=phase+((19999-round(phase*1000))//3000)*3+5
+                b.schedule_damage(end-.001,"target",1000)
+                b.schedule_damage(end,"target",1000)
+                b.run(0)
+                self.assertEqual(t.statuses["temperance_mit","caster"].expires_at,5000)
+                b.run(20)
+                self.assertNotIn(("temperance","caster"),a.statuses)
+                self.assertEqual(t.statuses["temperance_mit","caster"].expires_at,round(end*1000))
+                self.assertEqual([x[1] for x in heals(b,target="target")],[6000,5000])
+                b.run(end)
+                self.assertEqual([e.amount for _,e in b.events if e.kind is EventKind.DAMAGE_RECEIVED],
+                                 [900,1000])
+                self.assertNotIn(("temperance_mit","caster"),t.statuses)
+
     def test_damage_shield_breakdown(self):
         a,t,o=actors()
         t.magic_defense=.8

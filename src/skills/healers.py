@@ -30,6 +30,8 @@ CONFESSION = status("confession", 10, modifiers=(mitigation(.9),),
         "whm.afflatus_rapture")), actor=SELF, target=HOLDER),
         heal(200, HOLDER, magic=False)),))
 
+TEMPERANCE_AURA = mit("temperance_mit",5,.9,PARTY)
+
 WHM = (
     whm.spell("Cure", heal(500), single=True),
     whm.spell("Cure II", heal(800), single=True),
@@ -46,8 +48,9 @@ WHM = (
     whm.ability("Asylum", ground_hot("asylum",100,24,incoming(1.1))),
     whm.ability("Plenary Indulgence", apply(CONFESSION,PARTY)),
     whm.ability("Temperance",
-            buff("temperance",20,outgoing(1.2,action=action_filter(kind=SPELL))),
-            mit("temperance_mit",20,.9,PARTY), apply(status("divine_grace",30),SELF)),
+            buff("temperance",20,outgoing(1.2,action=action_filter(kind=SPELL)),
+                 rules=(on(tick(),TEMPERANCE_AURA),)),
+            TEMPERANCE_AURA, apply(status("divine_grace",30),SELF)),
     bell_cast,
     whm.ability("Close Bell", settle("bell"), aliases=("closeTheBell", "BellEnd")),
     whm.ability("Divine Benison", barrier("divine_benison",500,15)),

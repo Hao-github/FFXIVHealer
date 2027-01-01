@@ -51,6 +51,8 @@ Natural HP regeneration independently samples one 3-second phase per actor
 all phases are anchored to pull at 0 and continue across the countdown.
 Asylum and Sacred Soil heal immediately on placement before granting their own
 aura; subsequent shared ticks refresh its independent 5-second duration.
+Temperance similarly grants its party mitigation immediately and refreshes it
+for five seconds on each shared tick during its 20-second personal healing buff.
 The aura lingers until five seconds after the last pulse, not a fixed extra
 two seconds. An exactly coincident placement/tick counts once. Ground HoT
 snapshots the source multiplier and uses live incoming healing modifiers.
