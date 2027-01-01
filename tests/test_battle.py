@@ -4,13 +4,25 @@ import unittest
 
 from src.engine.combat import Actor, Battle
 from src.skills.dsl.book import SkillBook
-from src.skills.dsl.effects import bind_link, heal, max_hp_fraction, previous_heal_fraction
-from src.skills.dsl.model import EventKind, Linked, Target
+from src.skills.dsl.effects import (apply, bind_link, buff, cleanse, ground_hot, heal, hot,
+                                   max_hp_fraction, previous_heal_fraction, status)
+from src.skills.dsl.model import Direction, EventKind, HealingModifier, Linked, Target
+from src.skills.dsl.triggers import on, status_trigger
 
 
 BOOK = SkillBook("test")
 CURE = BOOK.spell("Cure", heal(100))
 PARTY = BOOK.ability("Party", heal(100, Target.PARTY))
+
+
+CLEANSE = BOOK.ability("Cleanse", cleanse())
+
+
+def periodic_damage(battle, actor, amount, duration, dispellable=False):
+    # Test a periodic state directly, with exactly the same apply/expiry path as HoT.
+    rule = on(status_trigger(EventKind.TICK),
+              lambda ctx: ctx.battle.damage(ctx.holder, amount, "dot", "DoT"))
+    battle.apply(status("DoT", duration/1000, rules=(rule,), dispellable=dispellable, periodic="damage"), actor)
 
 
 class BattleTests(unittest.TestCase):
@@ -50,23 +62,24 @@ class BattleTests(unittest.TestCase):
     def test_dot_refresh_expiry_and_cleanse(self):
         battle = self.make_party(tick_phase=0)
         a, _ = battle.actors
-        battle.schedule(0, battle.apply_dot, a, 30, 3000, "DoT", True)
-        battle.schedule(2000, battle.apply_dot, a, 50, 6000, "DoT", True)
+        battle.schedule(0, periodic_damage, battle, a, 30, 3000, True)
+        battle.schedule(2000, periodic_damage, battle, a, 50, 6000, True)
         battle.run(3000)
         self.assertEqual(a.hp, 920)
-        self.assertTrue(battle.cleanse(a))
-        self.assertFalse(battle.cleanse(a))
+        battle.cast(a, CLEANSE, a)
+        self.assertFalse(a.statuses)
+        battle.cast(a, CLEANSE, a)
         battle.run(9000)
         self.assertEqual(a.hp, 920)
-        self.assertFalse(battle.dots)
+        self.assertFalse(a.statuses)
 
     def test_expiry_before_tick(self):
         battle = self.make_party(tick_phase=0)
         a, _ = battle.actors
-        battle.schedule(0, battle.apply_dot, a, 20, 3000)
+        battle.schedule(0, periodic_damage, battle, a, 20, 3000)
         battle.run(3000)
         self.assertEqual(a.hp, 980)
-        self.assertFalse(battle.dots)
+        self.assertFalse(a.statuses)
 
     def test_equal_time_queued_impact_vs_immediate(self):
         battle = self.make_party(tick_phase=1)
@@ -136,14 +149,14 @@ class BattleTests(unittest.TestCase):
         battle = self.make_party(observer=lambda b,e: snapshots.append(
             tuple(a.hp for a in b.actors)), observe_kinds={EventKind.DAMAGE_RECEIVED})
         a, b = battle.actors
-        battle.schedule(0, battle.apply_dot, b, 50, 12000)
+        battle.schedule(0, periodic_damage, battle, b, 50, 12000)
         battle.schedule(0, battle.damage, None, 1200)
         battle.schedule(1000, battle.cast, a, PARTY)
         battle.run(12000)
         self.assertEqual(snapshots, [(400,0),(400,0)])
         self.assertEqual(b.hp, 0)
         self.assertEqual(a.hp, 600)
-        self.assertFalse(battle.dots)
+        self.assertFalse(b.statuses)
 
     def test_link_and_hit_events(self):
         battle = self.make_party()
@@ -165,7 +178,7 @@ class BattleTests(unittest.TestCase):
             a, b = battle.actors
             battle.schedule(-3000, battle.damage, None, 700)
             battle.schedule(0, battle.cast, a, PARTY)
-            battle.schedule(1000, battle.apply_dot, b, 40, 7000)
+            battle.schedule(1000, periodic_damage, battle, b, 40, 7000)
             return battle.run(10000)
         observed = []
         full = scenario()
@@ -179,13 +192,93 @@ class BattleTests(unittest.TestCase):
     def test_refresh_on_expiry_and_tick(self):
         battle = self.make_party(tick_phase=0)
         a, _ = battle.actors
-        battle.schedule(0, battle.apply_dot, a, 20, 3000)
-        battle.schedule(3000, battle.apply_dot, a, 40, 3000)
+        battle.schedule(0, periodic_damage, battle, a, 20, 3000)
+        battle.schedule(3000, periodic_damage, battle, a, 40, 3000)
         battle.run(6000)
         self.assertEqual(a.hp, 940)
         trace = [(t,e.kind) for t,e in battle.events]
         self.assertLess(trace.index((3000, EventKind.EXPIRE)), trace.index((3000, EventKind.APPLY)))
         self.assertLess(trace.index((3000, EventKind.APPLY)), trace.index((3000, EventKind.DAMAGE_RECEIVED)))
+
+
+    def test_hot_snapshot_and_ground_live_share_tick(self):
+        battle = self.make_party(tick_phase=1000)
+        a, b = battle.actors
+        # Heal amounts, not effective HP, are compared to avoid overheal artifacts.
+        amp = BOOK.ability("Amp", buff("amp", 2, HealingModifier(Direction.OUTGOING, 1.5)))
+        regen = BOOK.ability("Regen", hot("regen", 100, 8))
+        ground = BOOK.ability("Ground", ground_hot("field", 100, 8,
+                                                   HealingModifier(Direction.INCOMING, 1.1)))
+        battle.cast(a, amp)
+        battle.cast(a, regen, b)
+        battle.cast(a, ground)
+        battle.run(7000)
+        amounts = lambda name: [(t,e.amount) for t,e in battle.events
+                                if e.kind is EventKind.HEAL_RESOLVED and e.name == name and e.target is b]
+        self.assertEqual(amounts("regen"), [(1000,300),(4000,300),(7000,300)])
+        # Source amp expires at 2s; field's incoming aura is refreshed on its own ticks.
+        self.assertEqual(amounts("field"), [(1000,330),(4000,220),(7000,220)])
+        initial = [e.amount for t,e in battle.events
+                   if t == 0 and e.kind is EventKind.HEAL_RESOLVED and e.target is b]
+        self.assertEqual(initial, [300])  # Initial pulse does not receive its own aura.
+
+    def test_hot_and_dot_share_registry_and_cleanse_is_generic(self):
+        battle = self.make_party(tick_phase=0, crit_rate=1)
+        a, b = battle.actors
+        # A dispellable ordinary nonperiodic status must also be eligible for cleanse.
+        battle.apply(status("debuff", 9, dispellable=True), b)
+        battle.cast(a, BOOK.ability("Regen", hot("regen", 20, 6)), b)
+        periodic_damage(battle, b, 100, 6000, True)
+        self.assertEqual(len(b.statuses), 3)
+        self.assertEqual({inst.spec.id: inst.spec.periodic for inst in b.statuses.values()},
+                         {"debuff": None, "regen": "heal", "DoT": "damage"})
+        self.assertEqual(len(battle._ticks), 2)
+        battle.cast(a, CLEANSE, b)
+        self.assertEqual({inst.spec.id for inst in b.statuses.values()}, {"regen", "DoT"})
+        battle.run(0)
+        battle.cast(a, CLEANSE, b)
+        battle.run(6000)
+        self.assertFalse(b.statuses)
+        self.assertFalse(battle._ticks)
+        self.assertEqual([t for t,e in battle.events if e.name == "regen"
+                          and e.kind is EventKind.HEAL_RESOLVED], [0,3000])
+
+    def test_refresh_is_source_specific_and_expiry_is_instance_specific(self):
+        battle = self.make_party(tick_phase=0)
+        a, b = battle.actors
+        regen = BOOK.ability("Regen", hot("regen", 10, 6))
+        battle.cast(a, regen, b)
+        battle.cast(b, regen, b)
+        battle.run(0)
+        battle.schedule(2000, battle.cast, a, regen, b)
+        battle.run(6000)
+        self.assertEqual(len(b.statuses), 1)
+        self.assertIs(next(iter(b.statuses.values())).source, a)
+        battle.run(8000)
+        self.assertFalse(b.statuses)
+        self.assertFalse(battle._ticks)
+
+
+    def test_random_crit_is_rolled_each_tick(self):
+        battle = self.make_party(seed=123, tick_phase=0, crit_rate=.5)
+        a, b = battle.actors
+        battle.cast(a, BOOK.ability("Regen", hot("regen", 100, 36000/1000)), b)
+        battle.run(36000)
+        amounts = [e.amount for _,e in battle.events if e.kind is EventKind.HEAL_RESOLVED]
+        self.assertEqual(len(amounts), 12)
+        self.assertEqual(set(amounts), {200,300})
+
+    def test_generic_expiry_rule_and_tick_gates(self):
+        battle = self.make_party(tick_phase=0)
+        a, b = battle.actors
+        rules = (on(status_trigger(EventKind.TICK), heal(10), cooldown=6, consume=1),
+                 on(status_trigger(EventKind.EXPIRE), heal(30)))
+        skill = BOOK.ability("Status", apply(status("state", 9, stacks=2, rules=rules)))
+        battle.cast(a, skill, b)
+        battle.run(9000)
+        heals = [(t,e.amount) for t,e in battle.events if e.kind is EventKind.HEAL_RESOLVED]
+        self.assertEqual(heals, [(0,20),(6000,20),(9000,60)])
+        self.assertFalse(b.statuses)
 
 
 if __name__ == "__main__":

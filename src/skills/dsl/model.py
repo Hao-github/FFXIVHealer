@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum, StrEnum, auto
-from typing import Callable, TYPE_CHECKING
+from typing import Callable, Literal, TYPE_CHECKING
 
 from src.config import DEFAULT_HEAL_DELAY_MS
 
@@ -127,6 +127,8 @@ class StatusSpec:
     exclusive_group: str | None = None  # Replace other statuses in this group.
     source_independent: bool = False  # One slot per holder, regardless of source.
     display: bool = True  # Include the status in visible report snapshots.
+    dispellable: bool = False  # Eligible for a generic cleanse effect.
+    periodic: Literal["heal", "damage"] | None = None  # Report metadata only.
 
 @dataclass(frozen=True, slots=True)
 class SkillSpec:

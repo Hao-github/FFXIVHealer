@@ -1,17 +1,19 @@
 """Event-driven HP simulation: actor state, event queue, server ticks and settlement.
 All runtime times are integer milliseconds; the input layer converts seconds.
-Status effects and reactive combat mechanics are added separately.
+Own ordinary status lifetime and shared periodic rules; other reactions follow separately.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from heapq import heappop, heappush
 from itertools import count
+from math import prod
 from random import Random
 from typing import NamedTuple
 
 from src.config import CRIT_MULTIPLIER, PET_COEFFICIENT
-from src.skills.dsl.model import EventKind, Linked, SkillSpec, Target
+from src.skills.dsl.model import (Direction, EventKind, HealingModifier, Linked, Rule,
+                                  SkillSpec, Snapshot, StatusSpec, Target, Trigger)
 
 
 @dataclass(slots=True)
@@ -28,9 +30,37 @@ class Actor:
     hp: int = field(init=False)
     max_hp: int = field(init=False)
     links: dict[str, Actor] = field(default_factory=dict)
+    statuses: dict[tuple[str, str | None], StatusInstance] = field(default_factory=dict)
 
     def __post_init__(self):
         self.hp = self.max_hp = self.base_hp
+
+
+    def healing_multiplier(self, direction, skill, *, magic=None, tag=None):
+        """Combine active non-consuming healing modifiers; stack mechanics follow separately."""
+        return prod(mod.multiplier for inst in self.statuses.values()
+                    for mod in inst.spec.modifiers
+                    if isinstance(mod, HealingModifier) and mod.direction is direction
+                    and not mod.consume and (mod.action is None or mod.action.matches(skill, tag, magic)))
+
+
+@dataclass(slots=True)
+class StatusInstance:
+    """One applied instance; all periodic and nonperiodic states share the same lifetime."""
+    uid: int
+    key: tuple[str, str | None]
+    spec: StatusSpec
+    holder: Actor
+    source: Actor | None
+    skill: SkillSpec | None
+    selected: Actor
+    applied_at: int
+    expires_at: int | None
+    critical: bool | None = None
+    source_factor: float | None = None
+    target_factor: float | None = None
+    stacks: int = 0
+    last_fired: dict[int, int] = field(default_factory=dict)
 
 
 class CombatEvent(NamedTuple):
@@ -51,13 +81,15 @@ class CombatEvent(NamedTuple):
     max_hp: int = 0
     raw_amount: float | None = None  # Damage before mitigation.
     reduced_pct: float = 1  # Remaining multiplier before shields.
+    status_uid: int | None = None
 
 
 class EffectContext:
     """Execute one action's effects with shared targets and uncapped healing results."""
-    def __init__(self, battle, source, selected, skill, params):
+    def __init__(self, battle, source, selected, skill, params, status=None):
         self.battle, self.source, self.selected, self.skill = battle, source, selected, skill
-        self.holder = selected
+        self.status = status
+        self.holder = status.holder if status else selected
         self.params = params
         self.hit_count = 0
         self.last_heals = {}
@@ -83,6 +115,10 @@ class EffectContext:
         for effect in effects:
             effect(self)
 
+    def apply(self, spec, actor=None):
+        """Bind an ordinary status to the caster and selected target."""
+        return self.battle.apply(spec, actor or self.holder, self)
+
     def heal(self, value, actor=None, *, magic=None, tag=None):
         """Resolve potency and fixed HP once, preserving raw healing and its critical outcome."""
         actor = actor or self.holder
@@ -95,14 +131,22 @@ class EffectContext:
                 critical = bool(self.params["critical"])
             elif self.battle.crit_rate:
                 critical = self.battle.crit_rng.random() < self.battle.crit_rate
-            potency *= self.source.potency
+            inst = self.status
+            source_factor = (inst.source_factor if inst and inst.source_factor is not None
+                             else self.source.potency * self.source.healing_multiplier(
+                                 Direction.OUTGOING, self.skill, magic=magic, tag=tag))
+            target_factor = (inst.target_factor if inst and inst.target_factor is not None
+                             else actor.healing_multiplier(Direction.INCOMING, self.skill,
+                                                           magic=magic, tag=tag))
+            potency *= source_factor * target_factor
             if critical:
                 potency *= self.source.crit_multiplier
             if self.skill.pet:
                 potency *= self.source.pet_coefficient
         raw = max(0, int(potency + fixed))
         self.last_heals[actor.id] = (raw, critical)
-        self.battle._restore(actor, raw, source=self.source, skill=self.skill, direct=True)
+        self.battle._restore(actor, raw, source=self.source, skill=self.skill,
+                             name=self.status.spec.id if self.status else "", direct=self.status is None)
         return raw
 
 
@@ -133,8 +177,8 @@ class Battle:
         self.events: list[tuple[int, CombatEvent]] = []
         self._queue = []
         self._seq = count()
-        # Active periodic damage only. The status system will use the same server tick.
-        self.dots = {}
+        # Only states subscribed to the shared server tick enter this ordered registry.
+        self._ticks = {}
 
     def schedule(self, when, callback, *args, priority=1):
         """Queue a callback at an absolute millisecond time.
@@ -213,7 +257,12 @@ class Battle:
             prepared_dot = None
             if dot is not None:
                 value, duration, dot_name, dispellable = dot
-                prepared_dot = (value*factor, duration, dot_name, dispellable, value)
+                # The packet snapshots damage before landing; the attached effect is an ordinary state.
+                def pulse(ctx, raw=value, reduced=value*factor, name=dot_name):
+                    ctx.battle._impact(((ctx.holder, raw, reduced, None),), "dot", name)
+                prepared_dot = StatusSpec(dot_name, duration,
+                    rules=(Rule((Trigger(EventKind.TICK),), (pulse,)),),
+                    source_independent=True, dispellable=dispellable, periodic="damage")
             packet.append((actor, amount, amount*factor, prepared_dot))
         if delay is None:
             self._impact(packet, damage_type, name)
@@ -230,9 +279,8 @@ class Battle:
             before = actor.hp
             actor.hp = max(0, before-incoming)
             if not actor.hp:
-                for key in tuple(self.dots):
-                    if key[0] == actor.id:
-                        del self.dots[key]
+                for inst in tuple(actor.statuses.values()):
+                    self.remove(inst)
             results.append(CombatEvent(
                 EventKind.DAMAGE_RECEIVED, target=actor, amount=incoming,
                 effective=before-actor.hp, damage_type=damage_type, name=name,
@@ -242,35 +290,71 @@ class Battle:
             self._publish(event)
         for actor, _, _, dot in packet:
             if dot is not None and actor.hp > 0:
-                self.apply_dot(actor, *dot)
+                self.apply(dot, actor)
 
-    def apply_dot(self, actor, amount, duration, name="DoT", dispellable=False, raw_amount=None):
-        """Register a prepared DoT for server ticks; old expiry cannot remove a refresh."""
-        if actor.hp <= 0 or duration <= 0:
+    def apply(self, spec, holder, ctx=None):
+        """Apply or refresh any status, snapshot its coefficients, and register its Tick rules."""
+        if holder.hp <= 0 or spec.duration_ms is not None and spec.duration_ms <= 0:
             return
-        key = (actor.id, name)
-        entry = (actor, amount, dispellable, amount if raw_amount is None else raw_amount)
-        self.dots[key] = entry
+        source = ctx.source if ctx else None
+        skill = ctx.skill if ctx else None
+        key = (spec.id, source.id if source and not spec.source_independent else None)
+        if previous := holder.statuses.get(key):
+            self.remove(previous)
+        expires = None if spec.duration_ms is None else self.now + spec.duration_ms
+        inst = StatusInstance(next(self._seq), key, spec, holder, source, skill,
+                              ctx.selected if ctx else holder, self.now, expires,
+                              ctx.params.get("critical") if ctx else None, stacks=spec.stacks)
+        if source and spec.snapshot is not Snapshot.LIVE:
+            inst.source_factor = source.potency * source.healing_multiplier(Direction.OUTGOING, skill)
+            if spec.snapshot is Snapshot.BOTH:
+                inst.target_factor = holder.healing_multiplier(Direction.INCOMING, skill)
+        holder.statuses[key] = inst
+        rules = tuple((i, rule) for i, rule in enumerate(spec.rules)
+                      if any(t.kind is EventKind.TICK for t in rule.triggers))
+        if rules:
+            self._ticks[inst.uid] = (inst, rules)
+        if expires is not None:
+            self.schedule(expires, self.remove, inst, EventKind.EXPIRE, priority=0)
+        self._publish(CombatEvent(EventKind.APPLY, source, holder, skill,
+                                  name=spec.id, status_uid=inst.uid))
+        return inst
 
-        def expire():
-            if self.dots.get(key) is entry:
-                del self.dots[key]
-                self._publish(CombatEvent(EventKind.EXPIRE, target=actor, name=name))
-
-        self.schedule(self.now+duration, expire, priority=0)
-        self._publish(CombatEvent(EventKind.APPLY, target=actor, name=name))
-
-    def cleanse(self, actor):
-        """Remove the first dispellable DoT on the actor."""
-        for key, (holder, _, dispellable, _) in self.dots.items():
-            if holder is actor and dispellable:
-                del self.dots[key]
-                return True
-        return False
+    def remove(self, inst, kind=None):
+        """Remove one exact instance and its subscription; stale expiry cannot remove a refresh."""
+        if inst.holder.statuses.get(inst.key) is not inst:
+            return
+        if kind is EventKind.EXPIRE:
+            self._fire(inst, kind, enumerate(inst.spec.rules))
+        if inst.holder.statuses.get(inst.key) is inst:
+            del inst.holder.statuses[inst.key]
+            self._ticks.pop(inst.uid, None)
+        if kind is not None:
+            self._publish(CombatEvent(kind, inst.source, inst.holder, inst.skill,
+                                      name=inst.spec.id, status_uid=inst.uid))
 
     def _tick(self):
-        """Only registered periodic effects participate; expiry is handled by the queue."""
-        for key, entry in tuple(self.dots.items()):
-            if self.dots.get(key) is entry:
-                actor, amount, _, raw = entry
-                self._impact(((actor, raw, amount, None),), "dot", key[1])
+        """Dispatch only registered Tick rules in application order, including live ground effects."""
+        for uid, (inst, rules) in tuple(self._ticks.items()):
+            if uid in self._ticks:
+                self._fire(inst, EventKind.TICK, rules)
+
+    def _fire(self, inst, kind, rules):
+        """Run addressed status rules; global reactions and channel ticks follow separately."""
+        event = CombatEvent(kind, inst.source, inst.holder, inst.skill, status_uid=inst.uid)
+        params = {} if inst.critical is None else {"critical": inst.critical}
+        for i, rule in rules:
+            if inst.holder.statuses.get(inst.key) is not inst:
+                break
+            previous = inst.last_fired.get(i)
+            if (inst.stacks < rule.consume or previous is not None and
+                    (rule.once or self.now-previous < rule.cooldown_ms)):
+                continue
+            if not any(t.kind is kind and (t.condition is None or t.condition(inst, event))
+                       for t in rule.triggers):
+                continue
+            inst.stacks -= rule.consume
+            if rule.once or rule.cooldown_ms:
+                inst.last_fired[i] = self.now
+            ctx = EffectContext(self, inst.source, inst.selected, inst.skill, params, inst)
+            ctx.execute(*rule.effects)

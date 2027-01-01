@@ -25,8 +25,24 @@ def apply(spec, target=Target.SELECTED):
 def remove(id=None, target=Target.HOLDER):
     """Discard matching statuses without running expiry/release effects."""
     def effect(ctx):
-        for inst in ctx.statuses(id, target):
-            ctx.discard(inst)
+        if id is None:
+            if ctx.status is not None:
+                ctx.battle.remove(ctx.status)
+            return
+        for actor in ctx.targets(target):
+            for inst in tuple(actor.statuses.values()):
+                if inst.spec.id == id and (inst.source is ctx.source or inst.spec.source_independent):
+                    ctx.battle.remove(inst)
+    return effect
+
+def cleanse(target=Target.SELECTED):
+    """Remove the first dispellable status, irrespective of its effects."""
+    def effect(ctx):
+        for actor in ctx.targets(target):
+            for inst in actor.statuses.values():
+                if inst.spec.dispellable:
+                    ctx.battle.remove(inst)
+                    break
     return effect
 
 def settle(id, target=Target.SELF):
@@ -55,17 +71,17 @@ def hot(id, potency, duration, target=Target.SELECTED, *, modifiers=(), **kwargs
     """Periodic recovery on the shared HoT/DoT phase with source and target snapshots."""
     rule = on(status_trigger(EventKind.TICK), heal(potency, Target.HOLDER))
     return apply(status(id, duration, rules=(rule,), modifiers=modifiers,
-                        snapshot=Snapshot.BOTH, **kwargs), target)
+                        snapshot=Snapshot.BOTH, periodic="heal", **kwargs), target)
 
 def ground_hot(id, potency, duration, modifier):
-    # Initial pulse heals before granting its own aura; later pulses use live incoming buffs.
+    # Initial pulse heals before granting its own aura; later pulses use live modifiers.
     """Heal on placement, then pulse on the shared phase and refresh a separate aura."""
     aura = status(f"{id}_aura",5,modifiers=(modifier,))
     effects = (heal(potency,Target.HOLDER),apply(aura,Target.HOLDER))
     def pulse(ctx):
         if ctx.battle.now > ctx.status.applied_at:
             ctx.execute(*effects)
-    field = status(id, duration, snapshot=Snapshot.SOURCE,
+    field = status(id, duration, snapshot=Snapshot.LIVE, periodic="heal",
                    rules=(on(status_trigger(EventKind.TICK), pulse),))
     initial = (heal(potency,Target.PARTY),apply(field,Target.PARTY),apply(aura,Target.PARTY))
     def effect(ctx):
