@@ -145,8 +145,8 @@ class EffectContext:
                 potency *= self.source.pet_coefficient
         raw = max(0, int(potency + fixed))
         self.last_heals[actor.id] = (raw, critical)
-        self.battle._restore(actor, raw, source=self.source, skill=self.skill,
-                             name=self.status.spec.id if self.status else "", direct=self.status is None)
+        self.battle.resolve_hp(((actor, raw, None),), source=self.source, skill=self.skill,
+                               name=self.status.spec.id if self.status else "", direct=self.status is None)
         return raw
 
 
@@ -228,20 +228,37 @@ class Battle:
         if self.observer is not None and (self.observe_kinds is None or event.kind in self.observe_kinds):
             self.observer(self, event)
 
-    def _restore(self, target, amount, *, source=None, skill=None, name="", direct=False):
-        """Clamp healing to maximum HP while preserving the uncapped recovery amount."""
-        if target.hp <= 0 or amount <= 0:
-            return
-        before = target.hp
-        target.hp = min(target.max_hp, before+amount)
-        self._publish(CombatEvent(EventKind.HEAL_RESOLVED, source, target, skill, amount,
-                                  target.hp-before, direct=direct, name=name,
-                                  hp_before=before, hp_after=target.hp, max_hp=target.max_hp))
+    def resolve_hp(self, changes, *, source=None, skill=None, name="", direct=False, damage_type=None):
+        """Settle (target, signed HP delta, raw damage or None) before dispatching any event.
+
+        Damage deltas are negative, recovery positive. Keep the damage category even
+        for zero damage; event amounts remain positive magnitudes for reporting.
+        """
+        damage = damage_type is not None
+        kind = EventKind.DAMAGE_RECEIVED if damage else EventKind.HEAL_RESOLVED
+        results = []
+        for actor, delta, raw in changes:
+            if actor.hp <= 0 or not damage and delta <= 0:
+                continue
+            before = actor.hp
+            change = int(delta)
+            actor.hp = max(0, min(actor.max_hp, before+change))
+            if not actor.hp:
+                for inst in tuple(actor.statuses.values()):
+                    self.remove(inst)
+            results.append(CombatEvent(
+                kind, source, actor, skill, amount=abs(change),
+                effective=abs(actor.hp-before), direct=direct, damage_type=damage_type,
+                name=name, hit=damage and change < 0, hp_before=before,
+                hp_after=actor.hp, max_hp=actor.max_hp, raw_amount=raw,
+                reduced_pct=-delta/raw if damage and raw else 1))
+        for event in results:
+            self._publish(event)
 
     def _regen(self, actor, amount):
         """Recover 1% of base HP on this actor's independent three-second phase."""
         if 0 < actor.hp < actor.max_hp:
-            self._restore(actor, amount, source=actor, name="naturalHeal")
+            self.resolve_hp(((actor, amount, None),), source=actor, name="naturalHeal")
 
     def damage(self, target, amount, damage_type="magic", name="Damage", *, delay=None, dot=None):
         """Prepare damage now. None means land immediately; an explicit delay queues impact.
@@ -271,23 +288,8 @@ class Battle:
 
     def _impact(self, packet, damage_type, name):
         """Settle every target before dispatching damage events; then attach prepared DoTs."""
-        results = []
-        for actor, raw, amount, dot in packet:
-            if actor.hp <= 0:
-                continue
-            incoming = max(0, int(amount))
-            before = actor.hp
-            actor.hp = max(0, before-incoming)
-            if not actor.hp:
-                for inst in tuple(actor.statuses.values()):
-                    self.remove(inst)
-            results.append(CombatEvent(
-                EventKind.DAMAGE_RECEIVED, target=actor, amount=incoming,
-                effective=before-actor.hp, damage_type=damage_type, name=name,
-                hit=incoming>0, hp_before=before, hp_after=actor.hp,
-                max_hp=actor.max_hp, raw_amount=raw, reduced_pct=amount/raw if raw else 1))
-        for event in results:
-            self._publish(event)
+        self.resolve_hp(((actor, -max(0, amount), raw) for actor, raw, amount, _ in packet),
+                        damage_type=damage_type, name=name)
         for actor, _, _, dot in packet:
             if dot is not None and actor.hp > 0:
                 self.apply(dot, actor)

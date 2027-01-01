@@ -144,6 +144,25 @@ class BattleTests(unittest.TestCase):
         self.assertEqual(amounts(first), amounts(second))
         self.assertEqual(set(amounts(first)), {200,300})
 
+    def test_signed_hp_resolution_and_event_magnitudes(self):
+        battle = self.make_party()
+        a, b = battle.actors
+        battle.resolve_hp(((a, -250.9, 500),), damage_type="magic", name="Hit")
+        battle.resolve_hp(((a, 400, None),), source=b, name="Recovery")
+        battle.resolve_hp(((a, 0, None),), source=b)
+        battle.resolve_hp(((b, 0, 0),), damage_type="magic")
+        battle.resolve_hp(((a, -2000, 2000),), damage_type="physical")
+        battle.resolve_hp(((a, 1000, None),), source=b)
+        self.assertEqual((a.hp,b.hp), (0,1000))
+        events = [e for _,e in battle.events]
+        self.assertEqual([(e.kind,e.amount,e.effective,e.hp_before,e.hp_after) for e in events],
+                         [(EventKind.DAMAGE_RECEIVED,250,250,1000,750),
+                          (EventKind.HEAL_RESOLVED,400,250,750,1000),
+                          (EventKind.DAMAGE_RECEIVED,0,0,1000,1000),
+                          (EventKind.DAMAGE_RECEIVED,2000,1000,1000,0)])
+        self.assertAlmostEqual(events[0].reduced_pct, .5018)
+        self.assertFalse(events[2].hit)
+
     def test_party_atomic_damage_and_no_raise(self):
         snapshots = []
         battle = self.make_party(observer=lambda b,e: snapshots.append(
