@@ -1,4 +1,4 @@
-"""Immutable definition types for the skill DSL. Runtime state lives in combat.py."""
+"""Immutable definition types for the skill DSL. Runtime models live in engine/models.py."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -8,7 +8,8 @@ from typing import Callable, Literal, TYPE_CHECKING
 from src.config import DEFAULT_HEAL_DELAY_MS
 
 if TYPE_CHECKING:
-    from src.engine.combat import Actor, CombatEvent, EffectContext, StatusInstance
+    from src.engine.models import Actor, CombatEvent, StatusInstance
+    from src.engine.context import EffectContext
 
 class Kind(StrEnum):
     """Separate spells, weaponskills and abilities for action filters."""
@@ -27,12 +28,6 @@ class Target(Enum):
 class Linked:
     """Select an actor by a named link stored on the source."""
     key: str
-
-class Snapshot(Enum):
-    """Choose live modifiers, source snapshot, or source and target snapshots."""
-    LIVE = auto()
-    SOURCE = auto()
-    BOTH = auto()
 
 class EventKind(Enum):
     """Kinds consumed by the engine, rules and observers."""
@@ -66,9 +61,9 @@ class ActionFilter:
     ids: frozenset[str] = frozenset()
     tags: frozenset[str] = frozenset()
 
-    def matches(self, skill, tag=None, magic=None):
-        """Test the action; magic overrides its effective category for healing modifiers."""
-        kind = Kind.SPELL if magic is True else Kind.ABILITY if magic is False else skill.category
+    def matches(self, skill, tag=None, category=None):
+        """Test the action; category overrides its effective category for healing modifiers."""
+        kind = category or skill.category
         return ((self.kind is None or self.kind is kind)
                 and (not self.ids or skill.id in self.ids)
                 and (not self.tags or self.tags <= (skill.tags | {tag} if tag else skill.tags)))
@@ -121,14 +116,15 @@ class StatusSpec:
     modifiers: tuple[HealingModifier | Mitigation | CastModifier, ...] = ()
     barrier: Amount | None = None
     barrier_group: str | None = None  # Competing shields use replacement rules.
-    snapshot: Snapshot = Snapshot.LIVE
+    snapshot: bool = False
     max_hp_ratio: float = 0  # .2 means +20% max HP.
     hp_floor: int = 0  # Minimum HP while taking damage (e.g. invulnerability).
     exclusive_group: str | None = None  # Replace other statuses in this group.
     source_independent: bool = False  # One slot per holder, regardless of source.
     display: bool = True  # Include the status in visible report snapshots.
     dispellable: bool = False  # Eligible for a generic cleanse effect.
-    periodic: Literal["heal", "damage"] | None = None  # Report metadata only.
+    periodic: Literal["heal", "damage"] | None = None  # Report category.
+    tick_value: Amount | None = None  # Heal potency/formula or signed prepared damage HP.
 
 @dataclass(frozen=True, slots=True)
 class SkillSpec:

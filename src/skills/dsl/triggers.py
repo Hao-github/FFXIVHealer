@@ -3,13 +3,10 @@ from . import ms
 from .model import ActionFilter, EventKind, Rule, Trigger
 
 def on(trigger, *effects, cooldown=0, consume=0, once=False):
-    """Build a rule; cooldown is seconds, consume is stacks and once permits one execution."""
-    return Rule((trigger,) if isinstance(trigger, Trigger) else tuple(trigger),
+    """Build a rule; addressed kinds require no predicate. Cooldown is seconds."""
+    triggers = (trigger,) if isinstance(trigger, (Trigger, EventKind)) else tuple(trigger)
+    return Rule(tuple(t if isinstance(t, Trigger) else Trigger(t) for t in triggers),
                 effects, ms(cooldown), consume, once)
-
-def status_trigger(kind):
-    """Match an event addressed to this exact runtime status instance."""
-    return Trigger(kind, lambda inst, event: event.status_uid == inst.uid)
 
 def received(*, hp_loss=False, reserved=False):
     """Match damage to the holder; hp_loss requires lost HP, reserved matches one-hit reservation."""

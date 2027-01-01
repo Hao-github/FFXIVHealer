@@ -2,12 +2,15 @@
 from functools import partial
 import unittest
 
-from src.engine.combat import Actor, Battle
+from src.engine.models import Actor
+from src.engine.battle import Battle
 from src.skills.dsl.book import SkillBook
 from src.skills.dsl.effects import (apply, bind_link, buff, cleanse, ground_hot, heal, hot,
-                                   max_hp_fraction, previous_heal_fraction, status)
+                                   status,
+                                   periodic_damage as damage_status)
+from src.skills.dsl.formulas import max_hp_fraction, previous_heal_fraction
 from src.skills.dsl.model import Direction, EventKind, HealingModifier, Linked, Target
-from src.skills.dsl.triggers import on, status_trigger
+from src.skills.dsl.triggers import on
 
 
 BOOK = SkillBook("test")
@@ -20,7 +23,7 @@ CLEANSE = BOOK.ability("Cleanse", cleanse())
 
 def periodic_damage(battle, actor, amount, duration, dispellable=False):
     # Test a periodic state directly, with exactly the same apply/expiry path as HoT.
-    rule = on(status_trigger(EventKind.TICK),
+    rule = on(EventKind.TICK,
               lambda ctx: ctx.battle.resolve_hp(((ctx.holder, -amount, amount),),
                                                damage_type="dot", name="DoT"))
     battle.apply(status("DoT", duration/1000, rules=(rule,), dispellable=dispellable, periodic="damage"), actor)
@@ -50,7 +53,7 @@ class BattleTests(unittest.TestCase):
         battle = self.make_party(tick_phase=1000)
         a, _ = battle.actors
         battle.schedule(0, partial(battle.prepare_damage, a, 200, delay=2000,
-                                   dot=(60, 5000, "DoT", False)))
+                                   statuses=(damage_status(60, 5000, "DoT"),)))
         battle.run(0)
         a.magic_defense = 1
         battle.run(7000)
@@ -264,14 +267,14 @@ class BattleTests(unittest.TestCase):
         self.assertEqual(len(b.statuses), 3)
         self.assertEqual({inst.spec.id: inst.spec.periodic for inst in b.statuses.values()},
                          {"debuff": None, "regen": "heal", "DoT": "damage"})
-        self.assertEqual(len(battle._ticks), 2)
+        self.assertEqual(len(battle.subscriptions[EventKind.TICK]), 2)
         battle.cast(a, CLEANSE, b)
         self.assertEqual({inst.spec.id for inst in b.statuses.values()}, {"regen", "DoT"})
         battle.run(0)
         battle.cast(a, CLEANSE, b)
         battle.run(6000)
         self.assertFalse(b.statuses)
-        self.assertFalse(battle._ticks)
+        self.assertFalse(battle.subscriptions[EventKind.TICK])
         self.assertEqual([t for t,e in battle.events if e.name == "regen"
                           and e.kind is EventKind.HEAL_RESOLVED], [0,3000])
 
@@ -288,7 +291,7 @@ class BattleTests(unittest.TestCase):
         self.assertIs(next(iter(b.statuses.values())).source, a)
         battle.run(8000)
         self.assertFalse(b.statuses)
-        self.assertFalse(battle._ticks)
+        self.assertFalse(battle.subscriptions[EventKind.TICK])
 
 
     def test_random_crit_is_rolled_each_tick(self):
@@ -303,8 +306,8 @@ class BattleTests(unittest.TestCase):
     def test_generic_expiry_rule_and_tick_gates(self):
         battle = self.make_party(tick_phase=0)
         a, b = battle.actors
-        rules = (on(status_trigger(EventKind.TICK), heal(10), cooldown=6, consume=1),
-                 on(status_trigger(EventKind.EXPIRE), heal(30)))
+        rules = (on(EventKind.TICK, heal(10), cooldown=6, consume=1),
+                 on(EventKind.EXPIRE, heal(30)))
         skill = BOOK.ability("Status", apply(status("state", 9, stacks=2, rules=rules)))
         battle.cast(a, skill, b)
         battle.run(9000)
