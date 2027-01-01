@@ -7,12 +7,13 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from heapq import heappush, heappop
 from itertools import count
-from math import isfinite, prod
+from math import inf, isfinite, prod
 from numbers import Real
 from random import Random
 from typing import Callable, NamedTuple
 
-from src.config import CRIT_MULTIPLIER, PET_COEFFICIENT
+from src.config import (CRIT_MULTIPLIER, PET_COEFFICIENT, SHIELD_PRIORITY,
+                        SHIELD_OVERWRITE_PRIORITY)
 from src.skills.model import *
 from src.skills.dsl import ms
 
@@ -559,9 +560,14 @@ class Battle:
                 ctx.fixed(value,target)
                 return
             conflicts = [s for s in target.statuses.values() if s.barrier and (
-                s.spec.barrier_group and s.spec.barrier_group == spec.barrier_group
-                or self._key(s.spec,s.source) == key)]
-            if any(s.barrier > value for s in conflicts):
+                s.spec.id == spec.id or
+                s.spec.barrier_group and s.spec.barrier_group == spec.barrier_group)]
+            # Same status keeps the stronger remaining shield; different statuses
+            # in a competing group replace by rank, then by application time.
+            rank = SHIELD_OVERWRITE_PRIORITY.get(spec.id,0)
+            if any(s.barrier > value if s.spec.id == spec.id else
+                   SHIELD_OVERWRITE_PRIORITY.get(s.spec.id,0) > rank
+                   for s in conflicts):
                 return
             for inst in conflicts:
                 self._remove(inst)
@@ -665,12 +671,14 @@ class Battle:
             if target.hp <= 0:
                 continue
             incoming = remaining = max(0,int(amount))
-            # Status dict insertion order is shield application order.
-            for inst in target.statuses.values():
+            # Shield status rank, not application order; unknown custom shields go last.
+            shields = sorted(
+                (s for s in target.statuses.values() if s.barrier),
+                key=lambda s: SHIELD_PRIORITY.get(s.spec.id,inf)
+            ) if remaining else ()
+            for inst in shields:
                 if not remaining:
                     break
-                if not inst.barrier:
-                    continue
                 used = min(inst.barrier,remaining)
                 inst.barrier -= used
                 remaining -= used

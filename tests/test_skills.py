@@ -297,6 +297,92 @@ class RuleTests(unittest.TestCase):
         self.assertTrue(all(("galvanize","caster") not in actor.statuses
                             for actor in b.actors.values()))
 
+    def test_barrier_priority_independent_of_application_order(self):
+        for sch_time,drk_time in ((0,1),(1,0)):
+            b=Battle((Actor("caster","sch",100000,10),Actor("drk","drk",100000,10),
+                      Actor("target","war",100000,10)),tick_phase=.5)
+            cast(b,sch_time,"Adloquium",critical=True)
+            b.schedule_action(drk_time,"drk",CATALOG.resolve("drk","The Blackest Night"),"target")
+            b.schedule_damage(2,"target",26000)
+            b.run(2)
+            shields=b.actors["target"].statuses
+            self.assertNotIn(("the_blackest_night","drk"),shields)
+            self.assertEqual(shields["catalyze","caster"].barrier,7640)
+            self.assertEqual(shields["galvanize","caster"].barrier,8640)
+
+    def test_competing_healer_barrier_replacement(self):
+        b=Battle((Actor("caster","sch",100000,10),Actor("sge","sge",100000,10),
+                  Actor("target","war",100000,10)),tick_phase=.5)
+        cast(b,0,"Adloquium")
+        b.schedule_action(1,"sge",CATALOG.resolve("sge","Eukrasian Prognosis II"),"target")
+        b.run(1)
+        shields=b.actors["target"].statuses
+        self.assertNotIn(("galvanize","caster"),shields)
+        self.assertEqual(shields["eukrasian_prognosis","sge"].barrier,3600)
+        b.schedule_action(2,"sge",CATALOG.resolve("sge","Eukrasian Diagnosis"),"target")
+        cast(b,3,"Adloquium",critical=True)
+        b.schedule_action(4,"sge",CATALOG.resolve("sge","Eukrasian Prognosis II"),"target")
+        b.run(4)
+        self.assertEqual(shields["eukrasian_diagnosis","sge"].barrier,5400)
+        self.assertEqual(shields["catalyze","caster"].barrier,8640)
+        self.assertNotIn(("galvanize","caster"),shields)
+        self.assertNotIn(("eukrasian_prognosis","sge"),shields)
+
+    def test_same_barrier_uses_remaining_value_across_sources(self):
+        b=Battle((Actor("caster","sch",100000,10),Actor("other","sch",100000,5),
+                  Actor("target","war",100000,10)),tick_phase=.5)
+        cast(b,0,"Adloquium")
+        b.schedule_action(1,"other",CATALOG.resolve("sch","Adloquium"),"target")
+        b.run(1)
+        shields=b.actors["target"].statuses
+        self.assertEqual(shields["galvanize","caster"].barrier,5400)
+        self.assertNotIn(("galvanize","other"),shields)
+        b.schedule_damage(2,"target",4000)
+        b.schedule_action(3,"other",CATALOG.resolve("sch","Adloquium"),"target")
+        b.run(3)
+        self.assertNotIn(("galvanize","caster"),shields)
+        self.assertEqual(shields["galvanize","other"].barrier,2700)
+
+    def test_seraphic_veil_and_consolation_share_barrier(self):
+        b=Battle(actors("sch"),tick_phase=.5)
+        cast(b,0,"Consolation")
+        b.run(0)
+        shields=b.actors["target"].statuses
+        value=shields["seraphic_veil","caster"].barrier
+        cast(b,1,"Seraphic Veil")
+        b.run(1)
+        self.assertEqual(shields["seraphic_veil","caster"].barrier,value)
+        self.assertEqual(sum(bool(s.barrier) for s in shields.values()),1)
+
+    def test_haima_priority_refills_only_after_current_hit(self):
+        b=Battle((Actor("caster","sge",100000,10),Actor("whm","whm",100000,10),
+                  Actor("target","war",100000,10)),tick_phase=.5)
+        b.schedule_action(0,"whm",CATALOG.resolve("whm","Divine Benison"),"target")
+        cast(b,1,"Haima")
+        b.schedule_damage(2,"target",4000)
+        b.run(2)
+        shields=b.actors["target"].statuses
+        self.assertEqual(shields["haima","caster"].barrier,3000)
+        self.assertEqual(shields["haima_stacks",""].stacks,4)
+        self.assertEqual(shields["divine_benison","whm"].barrier,4000)
+
+    def test_haima_overwrite_keeps_one_matching_stack_window(self):
+        b=Battle((Actor("caster","sge",100000,10),Actor("other","sge",100000,5),
+                  Actor("target","war",100000,10)),tick_phase=.5)
+        cast(b,0,"Haima")
+        b.schedule_action(1,"other",CATALOG.resolve("sge","Haima"),"target")
+        b.run(1)
+        shields=b.actors["target"].statuses
+        self.assertEqual(shields["haima_stacks",""].source.id,"caster")
+        b.schedule_damage(2,"target",2000)
+        b.schedule_action(3,"other",CATALOG.resolve("sge","Haima"),"target")
+        b.run(3)
+        self.assertNotIn(("haima","caster"),shields)
+        self.assertEqual(shields["haima_stacks",""].source.id,"other")
+        b.schedule_damage(4,"target",1500)
+        b.run(18)
+        self.assertEqual(heals(b,target="target"),[(18000,3000,"sge.haima")])
+
     def test_zoe_consumes_once_per_group(self):
         b=Battle(actors("sge"),tick_phase=.5)
         cast(b,0,"Zoe","caster")
@@ -585,7 +671,7 @@ class RuleTests(unittest.TestCase):
         target=b.actors["target"]
         self.assertEqual(heals(b,target="target"),[(15000,6000,"sge.haima")])
         self.assertEqual(target.statuses["haima","caster"].barrier,3000)
-        self.assertNotIn(("haima_stacks","caster"),target.statuses)
+        self.assertNotIn(("haima_stacks",""),target.statuses)
         b.schedule_damage(20,"target",3000)
         b.run(20)
         self.assertEqual(target.hp,target.max_hp)

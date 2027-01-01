@@ -24,5 +24,14 @@
   construction; unspecified skills inherit `default_heal_delay_ms` (currently 600 ms).
   Preserve explicit skill-level delay overrides and avoid changing event settlement.
 
+## Combat-log validation
+
+- Retest the last three shield consumption ranks against the current patch,
+  using partial shield depletion rather than the order of simultaneous removal logs.
+- Verify duplicate-job interactions: same-name mitigation and healing modifiers,
+  Haima/Panhaima replacement and refill timing, and effects with target-specific
+  ownership. Keep source-specific HoTs and existing shared mitigation exclusions
+  distinct; do not make all statuses globally exclusive.
+
 Database/API and the interactive timeline are later work. Existing skill-mechanism regression
 and preview/full consistency tests should remain the baseline.

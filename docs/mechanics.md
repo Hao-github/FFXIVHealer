@@ -46,6 +46,35 @@ HoT snapshots use the status snapshot policy; rare delayed calculations stay
 in skill-local functions. Haima/Panhaima use a 15-second stack window and
 independent 15-second shield lifetimes after each refill.
 
+### Shield ordering and replacement
+
+`src/config/shields.csv` is keyed by shield status ID rather than action ID.
+Smaller consumption ranks absorb first, independently of cast order, source,
+remaining value and duration. Normal and critical bonus shields are separate;
+Consolation and Seraphic Veil grant the same status. Deployment copies the
+remaining value and lifetime without changing the status's consumption rank.
+Broken-shield listeners run after settlement of the whole incoming hit, so
+a newly refilled Haima/Panhaima shield cannot absorb the same hit again.
+
+Reapplications of the same shield retain the larger remaining amount, including
+across sources. Different shields in the same `barrier_group` replace each other
+by the higher overwrite rank, or the latest application if ranks match.
+Eukrasian Diagnosis has overwrite precedence over Galvanize and Eukrasian
+Prognosis; Galvanize and Eukrasian Prognosis replace each other regardless of
+size. Catalyze and Differential Diagnosis are independent. Haima/Panhaima
+keep separate visible stack and shield statuses; replacement of an accepted
+shield also replaces its matching stack window.
+
+The consumption table follows [7.31 field tests](https://jp.finalfantasyxiv.com/lodestone/character/34801907/blog/5607030/).
+The last three ranks (Catalyze, Differential Diagnosis, Galvanize) conflict
+with the [community wiki](https://ffxiv.consolegameswiki.com/wiki/Barrier);
+the primary experiment explicitly verified Catalyze before Galvanize.
+The overwrite rules follow [7.0 Sage testing/guide](https://ff14.17173.com/content/11032024/170412516.shtml?_platform=PC).
+No later-patch comprehensive retest was found. Equal-ranked self-only shields
+cannot coexist in the modeled party. Unknown custom shield IDs absorb last.
+Same-hit refill timing and duplicate-Sage stack replacement remain simulation
+conventions pending targeted verification.
+
 ## Scope and known approximations
 
 - PvE job guide baseline: 7.58 (https://na.finalfantasyxiv.com/jobguide/battle/).
@@ -63,11 +92,9 @@ independent 15-second shield lifetimes after each refill.
 - Energy Drain uses a fixed 33 healing potency approximation; no outgoing damage is simulated.
   Damage-based lifesteal from Life Surge and Bloodbath is excluded.
   GCD hit counts remain available for healing triggers.
-- No claim is made that all game snapshot timing, shield priority, damage
-  transfer (Cover), physical block/parry, per-attack trigger eligibility or
-  crit/rounding are fully reproduced. Shield replacement currently uses the
-  strongest remaining value in an exclusive group; absorption follows
-  application order with a stable tie-break. Fully absorbed nonzero hits
+- No claim is made that all game snapshot timing, damage transfer (Cover),
+  physical block/parry, per-attack trigger eligibility or crit/rounding are
+  fully reproduced. Fully absorbed nonzero hits
   count as landed; invulnerable zero damage does not. These are explicit
   approximations requiring combat-log validation. Liturgy of the Bell
   specifically requires actual HP loss. Physis II snapshots its own 10%
