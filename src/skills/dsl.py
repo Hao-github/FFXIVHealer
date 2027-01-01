@@ -132,10 +132,6 @@ def ground_hot(id, potency, duration, modifier):
         ctx.execute(*initial)
     return effect
 
-def channel_hot(id, potency, duration, target=SELECTED):
-    """Periodic healing every three seconds from channel start, not on global ticks."""
-    return apply(status(id, duration, rules=(on(channel_tick(), heal(potency, HOLDER)),)), target)
-
 def delayed(id, potency, duration, target=SELECTED, *, threshold=None, inclusive=True):
     """Heal on expiry or an optional HP threshold, then consume the status."""
     triggers = (expire(),) + (() if threshold is None else hp_below(
@@ -147,39 +143,10 @@ def barrier(id, value, duration, target=SELECTED, *, rules=(), **kwargs):
     """Apply a shield; value is potency or formula and barrier_group controls replacement."""
     return apply(status(id, duration, barrier=value, rules=rules, **kwargs), target)
 
-def stacked_barrier(id, potency, final_potency, duration, target=SELECTED):
-    # The stack window and each individual shield have independent lifetimes.
-    """Keep the refill counter window separate from each shield's expiry."""
-    counter = status(f"{id}_stacks", duration, stacks=5, snapshot=Snapshot.BOTH,
-                     rules=(on(expire(), heal(per_stack(final_potency), HOLDER)),))
-    def refill(ctx):
-        if (stacks := ctx.find(counter.id)) and stacks.stacks:
-            stacks.stacks -= 1
-            ctx.apply(shield, barrier_override=ctx.status.original_barrier)
-    shield = status(id, duration, barrier=potency, rules=(on(broken(), refill),))
-    def effect(ctx):
-        for actor in ctx.targets(target):
-            ctx.apply(counter, actor)
-            ctx.apply(shield, actor)
-    return effect
-
 # Formulas run only when needed; no special amount types in the engine.
-def full_hp():
-    """Amount formula for missing HP, independent of potency multipliers."""
-    return lambda ctx,a: (0, a.max_hp-a.hp)
-
 def per_stack(potency):
     """Amount formula that scales potency by current status stacks."""
     return lambda ctx,a: (potency*ctx.status.stacks, 0)
-
-def hp_scaled(minimum, maximum, threshold):
-    """Interpolate potency as HP falls, capped at the threshold."""
-    return lambda ctx,a: (minimum+(maximum-minimum)*min(1,max(0,
-                            (1-a.hp/a.max_hp)/(1-threshold))), 0)
-
-def event_fraction(fraction):
-    """Use a fraction of the triggering amount as fixed HP."""
-    return lambda ctx,a: (0, (ctx.event.amount or 0)*fraction)
 
 def max_hp_fraction(fraction, *, source=False):
     """Use a fraction of source or target maximum HP as fixed HP."""

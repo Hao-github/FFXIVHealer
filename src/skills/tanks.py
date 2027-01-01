@@ -99,16 +99,12 @@ def abyssal_drain(ctx):
     for _ in range(ctx.hit_count):
         ctx.heal(500,ctx.source)
 
-def walking_expired(ctx):
-    """Resolve failed Walking Dead by knocking out the holder."""
-    ctx.battle.knock_out(ctx.holder)
-
 WALKING_DEAD = status("walking_dead",10,hp_floor=1,rules=(
     on(action(filter=action_filter(kind=WEAPONSKILL),hit=True),heal(1500,SELF)),
     on(action(filter=action_filter(kind=SPELL),hit=True),heal(1500,SELF)),
     on(healed(target=HOLDER,direct=False),walking_recovered),
     # direct=True filters secondary heals; direct=False means accept both.
-    on(expire(),walking_expired),
+    on(expire(),lambda ctx: ctx.battle.knock_out(ctx.holder)),
 ))
 
 DRK = (

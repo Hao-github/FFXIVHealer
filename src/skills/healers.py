@@ -10,6 +10,10 @@ def shield_after(id, ratio, target=SELECTED, *, group=None, critical_only=False)
                    barrier_group=group)
 
 # White mage
+def benediction_amount(ctx, actor):
+    """Restore missing HP, not a potency-based heal."""
+    return 0, actor.max_hp-actor.hp
+
 BELL = status("bell", 20, stacks=5, rules=(
     on(received(hp_loss=True), heal(400, PARTY), cooldown=1, consume=1),
     on((expire(), release()), heal(per_stack(200), PARTY)),
@@ -41,7 +45,7 @@ WHM = (
     whm.spell("Medica III", heal(250, PARTY), hot("medica_iii",175,15,PARTY)),
     whm.spell("Afflatus Solace", heal(800), single=True, cost=None),
     whm.spell("Afflatus Rapture", heal(400,PARTY), cost=None),
-    whm.ability("Benediction", heal(full_hp())),
+    whm.ability("Benediction", heal(benediction_amount)),
     whm.ability("Tetragrammaton", heal(700)),
     whm.ability("Assize", heal(400,PARTY), tags=("attack",)),
     whm.ability("Asylum", ground_hot("asylum",100,24,incoming(1.1))),
@@ -85,7 +89,8 @@ def fey_union(ctx):
     if duration <= 0:
         ctx.diagnostic("Fey Union requires a positive duration (channel input)")
         return
-    ctx.execute(channel_hot("fey_union", 300, duration, SELECTED))
+    ctx.apply(status("fey_union",duration,rules=(on(channel_tick(),heal(300,HOLDER)),)),
+              ctx.selected)
 
 cancel_union = remove("fey_union",PARTY)
 
@@ -138,6 +143,15 @@ SCH = (
 )
 
 # Astrologian
+def essential_dignity_amount(ctx, actor):
+    """Scale 400 to 900 potency as HP falls to 30%."""
+    missing = 1-actor.hp/actor.max_hp
+    return 400+500*min(1,max(0,missing/(1-.3))), 0
+
+def synastry_amount(ctx, actor):
+    """Copy 40% of the triggering raw heal as fixed HP."""
+    return 0, (ctx.event.amount or 0)*.4
+
 def store_macro_damage(ctx):
     """Accumulate incoming damage for Macrocosmos's later recovery."""
     ctx.status.stored += ctx.event.amount or 0
@@ -199,11 +213,11 @@ AST = (
           neutral_group),
     ast.spell("Helios Conjunction",heal(250,PARTY),
           hot("aspected_helios",175,15,PARTY),neutral_group),
-    ast.ability("Essential Dignity",heal(hp_scaled(400,900,.3))),
+    ast.ability("Essential Dignity",heal(essential_dignity_amount)),
     ast.ability("Synastry",bind_link("synastry"),
         apply(status("synastry",20,rules=(
             on(healed(filter=action_filter(tags=("single_heal_spell",)),actor=SELF),
-                heal(event_fraction(.4),Linked("synastry"),magic=False)),)),SELF)),
+                heal(synastry_amount,Linked("synastry"),magic=False)),)),SELF)),
     ast.ability("Collective Unconscious",collective),
     ast.ability("Celestial Opposition",heal(200,PARTY),
             hot("celestial_opposition",100,15,PARTY)),
@@ -234,6 +248,21 @@ AST = (
 )
 
 # Sage
+def haima_barriers(id, potency, final_potency, duration, target=SELECTED):
+    """Share Haima/Panhaima's counter and independent shield lifetimes."""
+    counter = status(f"{id}_stacks", duration, stacks=5, snapshot=Snapshot.BOTH,
+                     rules=(on(expire(), heal(per_stack(final_potency), HOLDER)),))
+    def refill(ctx):
+        if (stacks := ctx.find(counter.id)) and stacks.stacks:
+            stacks.stacks -= 1
+            ctx.apply(shield, barrier_override=ctx.status.original_barrier)
+    shield = status(id, duration, barrier=potency, rules=(on(broken(), refill),))
+    def effect(ctx):
+        for actor in ctx.targets(target):
+            ctx.apply(counter, actor)
+            ctx.apply(shield, actor)
+    return effect
+
 def pepsis(ctx):
     """Consume the caster's eligible Eukrasian shields for recovery."""
     for actor in ctx.targets(PARTY):
@@ -279,8 +308,8 @@ SGE = (
     sge.ability("Taurochole",heal(700),mit("taurochole",15,.9,SELECTED,
         exclusive_group="kerachole_taurochole")),
     sge.ability("Pepsis",pepsis),
-    sge.ability("Haima",stacked_barrier("haima",300,150,15)),
-    sge.ability("Panhaima",stacked_barrier("panhaima",200,100,15,PARTY)),
+    sge.ability("Haima",haima_barriers("haima",300,150,15)),
+    sge.ability("Panhaima",haima_barriers("panhaima",200,100,15,PARTY)),
     sge.ability("Holos",heal(300,PARTY),shield_after("holos_barrier",1,PARTY),
         mit("holos",20,.9,PARTY)),
     sge.ability("Krasis",buff("krasis",10,incoming(1.2),target=SELECTED)),

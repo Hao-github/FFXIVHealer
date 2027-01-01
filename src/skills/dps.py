@@ -35,10 +35,6 @@ def dance_waltz(ctx):
     if ctx.targets(Linked("dance_partner")):
         ctx.execute(heal(300,PARTY))
 
-def end_partner(ctx):
-    """Clear the dance-partner link."""
-    ctx.source.links.pop("dance_partner",None)
-
 def improvisation(ctx):
     """Start periodic HoT refresh and channel state; duration controls planned release."""
     requested=ctx.params.get("duration")
@@ -80,7 +76,7 @@ SKILLS = SHARED + (
     mch.ability("Dismantle",mit("dismantle",10,.9,PARTY)),
     dnc.ability("Shield Samba",mit("ranged_mit",15,.85,PARTY,source_independent=True),aliases=("Tactician",)),
     dnc.ability("Closed Position",bind_link("dance_partner")),
-    dnc.ability("Ending",end_partner),
+    dnc.ability("Ending",lambda ctx: ctx.source.links.pop("dance_partner",None)),
     dnc.ability("Curing Waltz",dance_waltz),
     dnc.ability("Improvisation",improvisation),
     dnc.ability("Improvised Finish",settle("rising_rhythm")),
